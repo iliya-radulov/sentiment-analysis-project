@@ -42,6 +42,7 @@ from .services.rss_ingestor import (
 )
 from .services.scenario_generator import generate_scenario_from_article
 from .services.source_scoring import compute_source_scorecards
+from .services.report_exporter import build_scenario_reports
 
 
 def _row_to_analysis(row) -> Optional[DeSpinAnalysisOut]:
@@ -1463,3 +1464,9 @@ def run_scenario_forecast_endpoint(scenario_id: int) -> Dict[str, Any]:
         )
 
     return get_scenario_detail(scenario_id)
+
+
+@app.post("/api/scenarios/{scenario_id}/export-report")
+def export_scenario_report(scenario_id: int, polish_with_llm: bool = False) -> Dict[str, Any]:
+    detail = get_scenario_detail(scenario_id)
+    return build_scenario_reports(detail, polish_with_llm=polish_with_llm)

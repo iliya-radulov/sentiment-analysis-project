@@ -1,8 +1,10 @@
-import React from 'react';
-import { motion } from 'framer-motion';
-import { Brain, ShieldAlert, Sparkles, RefreshCw, Compass, History } from 'lucide-react';
+import React, { useState } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
+import { Brain, ShieldAlert, Sparkles, RefreshCw, Compass, History, Share2 } from 'lucide-react';
+import ReportExportModal from './ReportExportModal';
 
-export default function ForecastPanel({ detail, onRunForecast, running }) {
+export default function ForecastPanel({ detail, onRunForecast, running, onNotify = () => {} }) {
+  const [showExport, setShowExport] = useState(false);
   const latest = detail?.forecasts?.[0];
   const forecasts = detail?.forecasts || [];
   const evidence = detail?.evidence_log || [];
@@ -18,20 +20,31 @@ export default function ForecastPanel({ detail, onRunForecast, running }) {
     <div style={{ display: 'grid', gap: 18 }}>
       {/* Probability Gauge + Synthesis */}
       <div className="card">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <Compass size={17} color="var(--accent)" />
             <h3 style={{ margin: 0, fontSize: 15 }}>Forecasting Council</h3>
           </div>
-          <button
-            className="btn btn-secondary"
-            style={{ padding: '6px 11px', fontSize: 12 }}
-            onClick={onRunForecast}
-            disabled={running}
-          >
-            <RefreshCw size={13} />
-            {running ? 'Running...' : 'Re-Run Forecast'}
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <button
+              className="btn btn-primary"
+              style={{ padding: '6px 11px', fontSize: 12 }}
+              onClick={() => setShowExport(true)}
+              title="Export LinkedIn post or Markdown strategic report"
+            >
+              <Share2 size={13} />
+              LinkedIn Report
+            </button>
+            <button
+              className="btn btn-secondary"
+              style={{ padding: '6px 11px', fontSize: 12 }}
+              onClick={onRunForecast}
+              disabled={running}
+            >
+              <RefreshCw size={13} />
+              {running ? 'Running...' : 'Re-Run'}
+            </button>
+          </div>
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 20, flexWrap: 'wrap' }}>
@@ -248,6 +261,17 @@ export default function ForecastPanel({ detail, onRunForecast, running }) {
           </div>
         )}
       </div>
+      <AnimatePresence>
+        {showExport && detail?.scenario && (
+          <ReportExportModal
+            mode="scenario"
+            scenarioId={detail.scenario.id}
+            title={`LinkedIn Post & Report — ${detail.scenario.title}`}
+            onClose={() => setShowExport(false)}
+            onNotify={onNotify}
+          />
+        )}
+      </AnimatePresence>
     </div>
   );
 }

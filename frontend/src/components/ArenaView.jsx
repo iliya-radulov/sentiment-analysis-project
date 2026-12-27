@@ -865,6 +865,7 @@ export default function ArenaView({
           detail={detail}
           onRunForecast={handleRunForecast}
           running={runningForecast}
+          onNotify={onNotify}
         />
       </div>
 

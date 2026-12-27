@@ -84,4 +84,9 @@ export const api = {
     }),
   runForecast: (scenarioId) =>
     request(`/scenarios/${scenarioId}/forecast`, { method: 'POST' }),
+  exportScenarioReport: (scenarioId, polishWithLlm = false) =>
+    request(
+      `/scenarios/${scenarioId}/export-report?polish_with_llm=${polishWithLlm}`,
+      { method: 'POST' }
+    ),
 };

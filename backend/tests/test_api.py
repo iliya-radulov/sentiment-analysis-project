@@ -59,6 +59,14 @@ def test_end_to_end_vertical_slice(tmp_path, monkeypatch):
         assert len(detail["game_theory"]["rounds"]) == 7
         assert detail["evidence_log"][0]["actor_name"] == "EU AI Office"
 
+        # 4. Export LinkedIn post & Markdown strategic brief
+        exp_resp = client.post(f"/api/scenarios/{sid}/export-report")
+        assert exp_resp.status_code == 200
+        report = exp_resp.json()
+        assert "probability" in report["linkedin_post"].lower()
+        assert "#GameTheory" in report["linkedin_post"]
+        assert "## 2. Stakeholder Power & Stance Table" in report["markdown_report"]
+
 
 def test_multilingual_article_and_spawn_scenario_from_article(tmp_path, monkeypatch):
     db_file = tmp_path / "test_multilingual.db"

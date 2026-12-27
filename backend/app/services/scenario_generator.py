@@ -165,10 +165,11 @@ def generate_scenario_from_article(
         return normalized
 
     # Offline fallback scenario directly grounded in the article's core message & entities
-    short_title = ((analysis or {}).get("core_message") or title).split(".")[0][:95].strip()
+    clean_headline = title.strip().strip('"“”')
+    short_topic = clean_headline if len(clean_headline) <= 85 else clean_headline[:85].rsplit(" ", 1)[0] + "…"
     return {
-        "title": title[:110],
-        "question": f"Will the developments around '{short_title}' result in a decisive structural shift over the next 6 months?",
+        "title": clean_headline[:110],
+        "question": f"Will the debate or developments around '{short_topic}' produce a decisive shift over the next 6 months?",
         "axis_low_label": "0 — Containment / Status Quo",
         "axis_high_label": "100 — Major Escalation / Full Shift",
         "threshold": 58.0,

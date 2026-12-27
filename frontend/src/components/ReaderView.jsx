@@ -18,10 +18,12 @@ import {
   Globe,
   Layers,
   Award,
+  Share2,
 } from 'lucide-react';
 import { api } from '../api';
 import ClusterCard from './ClusterCard';
 import SourceScorecardView from './SourceScorecardView';
+import ReportExportModal from './ReportExportModal';
 
 function SignalBadge({ type }) {
   if (type === 'costly_action') {
@@ -80,6 +82,7 @@ export default function ReaderView({
   const [busy, setBusy] = useState(false);
   const [spawningId, setSpawningId] = useState(null);
   const [expandedId, setExpandedId] = useState(null);
+  const [shareDraftModal, setShareDraftModal] = useState(null);
   const [applyTarget, setApplyTarget] = useState(null); // article currently opening quick-apply box
   const [selectedScenarioId, setSelectedScenarioId] = useState(scenarios[0]?.id || '');
   const [selectedActorName, setSelectedActorName] = useState('');
@@ -235,6 +238,37 @@ export default function ReaderView({
     }
   };
 
+    const buildArticleShareDrafts = (art) => {
+      const an = art.analysis;
+      const spin = an?.headline_divergence_score ?? 0;
+      const sig = (an?.signal_type || 'mixed').replace('_', ' ');
+      const facts = (an?.hard_facts || []).slice(0, 3).map((f) => `• ${f}`).join('\n');
+      const linkedin_post = [
+        `I ran "${art.original_title}" (${art.source_name}) through an NLP de-spin analyzer to separate the actual body facts from headline framing.`,
+        '',
+        `• Headline Spin Score: ${spin}/100 (${spin >= 65 ? 'Heavy Clickbait' : spin >= 35 ? 'Framed' : 'Grounded'})`,
+        `• Signal Type: ${sig.toUpperCase()}`,
+        `• What the full text actually says: ${an ? an.core_message : art.raw_text.slice(0, 260)}`,
+        facts ? `\nKey Verifiable Facts:\n${facts}` : '',
+        an?.spin_explanation ? `\nFraming Note: ${an.spin_explanation}` : '',
+        '',
+        'Next step: feeding these stakeholder signals into a game-theory bargaining arena to test outcome probabilities.',
+        '',
+        '#NLP #GameTheory #MediaLiteracy #StrategicAnalysis',
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      return {
+        title: `De-Spin Post — ${art.source_name}`,
+        drafts: {
+          linkedin_post,
+          short_post: `Headline vs. Full Text (${art.source_name} · Spin ${spin}/100):\n\nHeadline: "${art.original_title}"\nActual core message: ${an ? an.core_message : ''}\n\n#NLP #GameTheory`,
+          markdown_report: `# De-Spin Report: ${art.original_title}\n\n- **Source:** ${art.source_name}\n- **Headline Spin:** ${spin}/100\n- **Signal Type:** ${sig}\n\n## Core Message\n${an ? an.core_message : art.raw_text}\n\n## Spin Explanation\n${an?.spin_explanation || '—'}\n`,
+          provider_used: an?.provider_used || 'de-spin',
+        },
+      };
+    };
   const scenarioActors = activeScenarioDetail?.actors || [];
   const clusters = clustersData?.clusters || [];
   const clusteredSet = new Set(clustersData?.clustered_article_ids || []);
@@ -666,6 +700,14 @@ export default function ReaderView({
                     </button>
                     <button
                       className="btn btn-ghost"
+                      style={{ fontSize: 12 }}
+                      onClick={() => setShareDraftModal(buildArticleShareDrafts(art))}
+                      title="Export De-Spin analysis as a LinkedIn post"
+                    >
+                      <Share2 size={13} /> Post
+                    </button>
+                    <button
+                      className="btn btn-ghost"
                       style={{ padding: '6px 7px' }}
                       onClick={() => handleDeleteArticle(art.id)}
                       title="Delete article"
@@ -896,6 +938,17 @@ export default function ReaderView({
         </AnimatePresence>
         )}
       </div>
+      <AnimatePresence>
+        {shareDraftModal && (
+          <ReportExportModal
+            mode="article"
+            title={shareDraftModal.title}
+            initialDrafts={shareDraftModal.drafts}
+            onClose={() => setShareDraftModal(null)}
+            onNotify={onNotify}
+          />
+        )}
+      </AnimatePresence>
     </div>
   );
 }
