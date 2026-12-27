@@ -1,0 +1,87 @@
+const BASE = '/api';
+
+async function request(path, options = {}) {
+  const resp = await fetch(`${BASE}${path}`, {
+    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+    ...options,
+  });
+  if (!resp.ok) {
+    let detail = `Request failed (${resp.status})`;
+    try {
+      const err = await resp.json();
+      detail = err.detail || detail;
+    } catch {
+      // ignore
+    }
+    throw new Error(detail);
+  }
+  return resp.json();
+}
+
+export const api = {
+  getHealth: () => request('/health'),
+  getLLMSettings: () => request('/settings/llm'),
+  updateLLMSettings: (payload) =>
+    request('/settings/llm', { method: 'PUT', body: JSON.stringify(payload) }),
+
+  listFeeds: () => request('/feeds'),
+  getSourceScorecards: () => request('/sources/scorecard'),
+  createFeed: (payload) =>
+    request('/feeds', { method: 'POST', body: JSON.stringify(payload) }),
+  deleteFeed: (id) => request(`/feeds/${id}`, { method: 'DELETE' }),
+  fetchAllFeeds: (limitPerFeed = 3) =>
+    request(`/feeds/fetch?limit_per_feed=${limitPerFeed}&auto_analyze=true`, {
+      method: 'POST',
+    }),
+  fetchSingleFeed: (feedId, limitPerFeed = 3) =>
+    request(`/feeds/fetch?feed_id=${feedId}&limit_per_feed=${limitPerFeed}&auto_analyze=true`, {
+      method: 'POST',
+    }),
+
+  listArticles: () => request('/articles'),
+  ingestUrl: (payload) =>
+    request('/articles/ingest-url', { method: 'POST', body: JSON.stringify(payload) }),
+  ingestPaste: (payload) =>
+    request('/articles/ingest-paste', { method: 'POST', body: JSON.stringify(payload) }),
+  reanalyzeArticle: (id) =>
+    request(`/articles/${id}/analyze`, { method: 'POST' }),
+  deleteArticle: (id) => request(`/articles/${id}`, { method: 'DELETE' }),
+
+  listClusters: () => request('/clusters'),
+  rebuildClusters: (threshold = 0.13) =>
+    request(`/clusters/rebuild?threshold=${threshold}`, { method: 'POST' }),
+  synthesizeCluster: (id) =>
+    request(`/clusters/${id}/synthesize`, { method: 'POST' }),
+  createScenarioFromCluster: (id) =>
+    request(`/scenarios/from-cluster/${id}`, { method: 'POST' }),
+  applyClusterToScenario: (scenarioId, clusterId) =>
+    request(`/scenarios/${scenarioId}/apply-cluster/${clusterId}`, {
+      method: 'POST',
+    }),
+
+  listScenarios: () => request('/scenarios'),
+  createScenario: (payload) =>
+    request('/scenarios', { method: 'POST', body: JSON.stringify(payload) }),
+  createScenarioFromArticle: (articleId) =>
+    request(`/scenarios/from-article/${articleId}`, { method: 'POST' }),
+  deleteScenario: (id) => request(`/scenarios/${id}`, { method: 'DELETE' }),
+  getScenarioDetail: (id) => request(`/scenarios/${id}`),
+  addActor: (scenarioId, payload) =>
+    request(`/scenarios/${scenarioId}/actors`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateActor: (actorId, payload) =>
+    request(`/actors/${actorId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deleteActor: (actorId) => request(`/actors/${actorId}`, { method: 'DELETE' }),
+  applyArticleToScenario: (scenarioId, payload) =>
+    request(`/scenarios/${scenarioId}/apply-article`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  runForecast: (scenarioId) =>
+    request(`/scenarios/${scenarioId}/forecast`, { method: 'POST' }),
+};
