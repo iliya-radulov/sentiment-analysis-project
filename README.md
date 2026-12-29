@@ -68,4 +68,12 @@ pytest -v
 ## Documentation & License
 - [USER_MANUAL.md](./USER_MANUAL.md) — Plain-English guide to every badge, button, slider, and chart (also accessible inside the app via the **`? Guide`** button).
 - [ARCHITECTURE.md](./ARCHITECTURE.md) — System pipeline and design principles.
+- [CITATION.cff](./CITATION.cff) — Citation metadata (GitHub *"Cite this repository"* / Zenodo compatible).
 - Licensed under the [MIT License](./LICENSE).
+
+---
+
+## AI Use Disclosure
+
+- **AI-Assisted Development:** The core concept, system requirements, iterative UX feedback, and functional validation of **SignalGame** were directed and tested by the human author (**Iliya A. Radulov**), with software architecture, code implementation (FastAPI, NumPy game-theory solvers, React/Vite UI), automated tests, and documentation co-developed using AI coding assistance (**Google Gemini** via **Antigravity**).
+- **Runtime AI & Analytical Disclaimer:** At runtime, SignalGame optionally uses local LLMs (via **Ollama**, e.g., `qwen2.5:7b`) or user-supplied cloud APIs to extract claims, score headline framing, and summarize strategic perspectives, while bargaining equilibria, Nash payoffs, and Brier scores are computed deterministically. Outputs reflect model-extracted interpretations of ingested sources and are intended for research, media literacy, and exploratory analysis—not automated financial, legal, or policy advice.

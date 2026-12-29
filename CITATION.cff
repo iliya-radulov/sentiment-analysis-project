@@ -1,0 +1,45 @@
+# Citation metadata for this repository (Citation File Format 1.2.0).
+# GitHub renders the "Cite this repository" button from this file, and Zenodo
+# reads it when archiving a release. Before each new release, update `version`
+# and `date-released` (and update `doi` / `repository-code` if you rename the repo
+# or mint a new Zenodo DOI specifically for SignalGame).
+
+cff-version: 1.2.0
+message: "If you use this software in research, teaching, or derivative projects, please cite it as below."
+type: software
+title: "SignalGame: De-Spin News Reader & Game-Theory Forecasting Engine"
+abstract: >
+  SignalGame is a local-first strategic intelligence and forecasting prototype
+  that combines full-text multilingual news/post ingestion, LLM-assisted
+  clickbait and framing "de-spin" extraction, multi-source event clustering
+  with echo-chamber discounting, dynamic source credibility scoring, and a
+  deterministic game-theory simulation engine (iterative spatial bargaining
+  and 2x2 Nash equilibrium analysis) paired with Brier-scored probability
+  forecasting. Developed under human concept direction, domain testing, and
+  validation with AI-assisted software engineering (Google Gemini / Antigravity).
+
+authors:
+  - given-names: "Iliya Angelov"
+    family-names: "Radulov"
+    orcid: "https://orcid.org/0000-0001-8943-5083"
+
+# Uncomment and paste the Zenodo "Concept DOI" (Cite all versions) here right after
+# Zenodo archives your first public GitHub Release:
+# doi: "10.5281/zenodo.XXXXXXX"
+version: "1.0.0"
+date-released: "2026-12-29"
+license: MIT
+
+repository-code: "https://github.com/iliya-radulov/signal-game"
+url: "https://iliya-radulov.github.io/"
+
+keywords:
+  - SignalGame
+  - natural-language-processing
+  - game-theory
+  - spatial-bargaining
+  - nash-equilibrium
+  - forecasting
+  - brier-score
+  - media-bias
+  - rss-reader
