@@ -6,6 +6,8 @@
 
 A local-first strategic intelligence application that strips clickbait spin out of full-text news/posts and runs deterministic **game-theory bargaining & Nash equilibrium models** to forecast real-world outcomes.
 
+![SignalGame Strategic Arena](./docs/signal-game-arena.jpg)
+
 ## Core Capabilities
 
 1. **Full-Text Multilingual "De-Spin" Reader & RSS Auto-Discovery** — Ingests unofficial RSS feeds (auto-discovering XML feeds from plain site domains, supporting UTF-8 & Cyrillic encodings), single article URLs, or pasted posts (e.g., LinkedIn hot takes). Strips clickbait framing (`0–100` Spin Score), normalizes cross-language sources into English, and separates **costly actions** from **cheap talk**.

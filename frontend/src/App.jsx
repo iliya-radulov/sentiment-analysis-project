@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Radar, Newspaper, Sliders, Cpu, HelpCircle, Trophy } from 'lucide-react';
-import { api } from './api';
+import { api, IS_DEMO_MODE } from './api';
 import ReaderView from './components/ReaderView';
 import ArenaView from './components/ArenaView';
 import ScoreboardView from './components/ScoreboardView';
@@ -149,6 +149,16 @@ export default function App() {
         </nav>
 
         <div className="topbar-right">
+          {IS_DEMO_MODE && (
+            <a
+              href="../signal-game.html"
+              className="status-chip"
+              style={{ textDecoration: 'none' }}
+              title="Back to SignalGame portfolio write-up"
+            >
+              <span>← Write-up</span>
+            </a>
+          )}
           <button
             className="status-chip"
             onClick={() => setShowManual(true)}
