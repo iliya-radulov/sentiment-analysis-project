@@ -23,9 +23,8 @@ authors:
     family-names: "Radulov"
     orcid: "https://orcid.org/0000-0001-8943-5083"
 
-# Uncomment and paste the Zenodo "Concept DOI" (Cite all versions) here right after
-# Zenodo archives your first public GitHub Release:
-# doi: "10.5281/zenodo.XXXXXXX"
+doi: "10.5281/zenodo.25750963"
+
 version: "1.0.0"
 date-released: "2026-12-29"
 license: MIT

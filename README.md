@@ -1,5 +1,9 @@
 # SignalGame — De-Spin News Reader & Game-Theory Forecasting Engine
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25750963.svg)](https://doi.org/10.5281/zenodo.25750963)
+[![CI](https://github.com/iliya-radulov/signal-game/actions/workflows/ci.yml/badge.svg)](https://github.com/iliya-radulov/signal-game/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-38bdf8.svg)](./LICENSE)
+
 A local-first strategic intelligence application that strips clickbait spin out of full-text news/posts and runs deterministic **game-theory bargaining & Nash equilibrium models** to forecast real-world outcomes.
 
 ## Core Capabilities
