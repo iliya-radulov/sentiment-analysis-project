@@ -1,4 +1,7 @@
+import { demoApi } from './demoEngine';
+
 const BASE = '/api';
+export const IS_DEMO_MODE = import.meta.env.VITE_DEMO_MODE === 'true';
 
 async function request(path, options = {}) {
   const resp = await fetch(`${BASE}${path}`, {
@@ -18,7 +21,7 @@ async function request(path, options = {}) {
   return resp.json();
 }
 
-export const api = {
+const liveApi = {
   getHealth: () => request('/health'),
   getLLMSettings: () => request('/settings/llm'),
   updateLLMSettings: (payload) =>
@@ -89,4 +92,14 @@ export const api = {
       `/scenarios/${scenarioId}/export-report?polish_with_llm=${polishWithLlm}`,
       { method: 'POST' }
     ),
+  resolveScenario: (scenarioId, payload) =>
+    request(`/scenarios/${scenarioId}/resolve`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  reopenScenario: (scenarioId) =>
+    request(`/scenarios/${scenarioId}/reopen`, { method: 'POST' }),
+  getScoreboard: () => request('/scoreboard'),
 };
+
+export const api = IS_DEMO_MODE ? demoApi : liveApi;

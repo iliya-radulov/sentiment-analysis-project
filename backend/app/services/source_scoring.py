@@ -56,6 +56,26 @@ def compute_source_scorecards(conn: sqlite3.Connection) -> List[Dict[str, Any]]:
     ).fetchall():
         applied_counts[er["source_name"].strip().lower()] = int(er["cnt"])
 
+    # Track directional accuracy of each source's shifts against resolved scenarios
+    forecast_hits: Dict[str, int] = {}
+    forecast_misses: Dict[str, int] = {}
+    for hr in conn.execute(
+        """
+        SELECT a.source_name, el.position_delta, s.resolved_outcome
+        FROM evidence_log el
+        JOIN articles a ON a.id = el.article_id
+        JOIN scenarios s ON s.id = el.scenario_id
+        WHERE s.resolved_outcome IS NOT NULL AND ABS(el.position_delta) > 0.05
+        """
+    ).fetchall():
+        skey = hr["source_name"].strip().lower()
+        p_delta = float(hr["position_delta"])
+        out_val = float(hr["resolved_outcome"])
+        if (p_delta > 0 and out_val >= 0.5) or (p_delta < 0 and out_val < 0.5):
+            forecast_hits[skey] = forecast_hits.get(skey, 0) + 1
+        else:
+            forecast_misses[skey] = forecast_misses.get(skey, 0) + 1
+
     grouped: Dict[str, List[sqlite3.Row]] = {}
     display_names: Dict[str, str] = {}
     for r in rows:
@@ -133,7 +153,14 @@ def compute_source_scorecards(conn: sqlite3.Connection) -> List[Dict[str, Any]]:
             # Subscribed feeds blend gently with their tier prior; ad-hoc pasted/URL sources reflect their actual text directly
             prior_strength = 0.9 if feed else 0.35
             empirical_weight = n / (n + prior_strength)
-            cred_pct = round(_clamp(empirical_weight * empirical + (1.0 - empirical_weight) * prior, 5.0, 98.0))
+            outcome_bonus = (forecast_hits.get(key, 0) - forecast_misses.get(key, 0)) * 3.5
+            cred_pct = round(
+                _clamp(
+                    empirical_weight * empirical + (1.0 - empirical_weight) * prior + outcome_bonus,
+                    5.0,
+                    98.0,
+                )
+            )
 
             if feed and n >= 1:
                 conn.execute(
@@ -156,6 +183,8 @@ def compute_source_scorecards(conn: sqlite3.Connection) -> List[Dict[str, Any]]:
                 "article_count": len(art_rows),
                 "analyzed_count": n,
                 "arena_contributions": applied_counts.get(key, 0),
+                "forecast_hits": forecast_hits.get(key, 0),
+                "forecast_misses": forecast_misses.get(key, 0),
                 "credibility_pct": int(cred_pct),
                 "headline_honesty_pct": int(honesty),
                 "evidence_depth_pct": int(evidence_depth),

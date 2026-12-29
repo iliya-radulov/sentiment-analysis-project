@@ -149,10 +149,17 @@ class ScenarioSummaryOut(BaseModel):
     threshold: float
     base_rate: float
     status: str
+    resolved_outcome: Optional[float] = None
+    resolved_at: Optional[str] = None
     actor_count: int
     latest_probability: Optional[float] = None
     latest_equilibrium: Optional[float] = None
     updated_at: str
+
+
+class ResolveScenarioRequest(BaseModel):
+    outcome: Literal["yes", "no"]
+    notes: str = Field("", max_length=500)
 
 
 class ApplyArticleToScenarioRequest(BaseModel):
@@ -205,6 +212,8 @@ class SourceScorecardOut(BaseModel):
     article_count: int
     analyzed_count: int
     arena_contributions: int
+    forecast_hits: int = 0
+    forecast_misses: int = 0
     credibility_pct: int
     headline_honesty_pct: int
     evidence_depth_pct: int

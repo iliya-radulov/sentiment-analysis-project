@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Play, Pause, RotateCcw, Plus, Users, Swords, AlertTriangle, X, Trash2 } from 'lucide-react';
+import { Play, Pause, RotateCcw, Plus, Users, Swords, AlertTriangle, X, Trash2, CheckCircle2, XCircle, Trophy } from 'lucide-react';
 import { api } from '../api';
 import ForecastPanel from './ForecastPanel';
 
@@ -13,6 +13,7 @@ export default function ArenaView({
   onReloadDetail,
   onScenarioCreated,
   onScenarioDeleted,
+  onRefreshAll = async () => {},
   onNotify,
 }) {
   const [roundIdx, setRoundIdx] = useState(0);
@@ -20,6 +21,9 @@ export default function ArenaView({
   const [runningForecast, setRunningForecast] = useState(false);
   const [showNewModal, setShowNewModal] = useState(false);
   const [showAddActor, setShowAddActor] = useState(false);
+  const [showResolveBar, setShowResolveBar] = useState(false);
+  const [resolveNotes, setResolveNotes] = useState('');
+  const [resolvingBusy, setResolvingBusy] = useState(false);
   const [draftValues, setDraftValues] = useState({});
 
   // New Actor form
@@ -45,6 +49,8 @@ export default function ArenaView({
     setRoundIdx(maxRound);
     setPlaying(false);
     setDraftValues({});
+    setShowResolveBar(false);
+    setResolveNotes('');
   }, [detail?.scenario?.id, maxRound]);
 
   // Round-by-round replay timer
@@ -129,6 +135,42 @@ export default function ArenaView({
     }
   };
 
+  const handleResolveOutcome = async (outcome) => {
+    if (!detail) return;
+    setResolvingBusy(true);
+    try {
+      const updated = await api.resolveScenario(detail.scenario.id, {
+        outcome,
+        notes: resolveNotes,
+      });
+      setShowResolveBar(false);
+      setResolveNotes('');
+      const bs = updated.brier_resolution?.brier_score?.toFixed(3) || '—';
+      onNotify(`Scenario resolved (${outcome.toUpperCase()}) → Brier Score: ${bs}`);
+      await onReloadDetail(detail.scenario.id);
+      await onRefreshAll();
+    } catch (err) {
+      onNotify(`Error: ${err.message}`);
+    } finally {
+      setResolvingBusy(false);
+    }
+  };
+
+  const handleReopenScenario = async () => {
+    if (!detail) return;
+    setResolvingBusy(true);
+    try {
+      await api.reopenScenario(detail.scenario.id);
+      onNotify('Scenario reopened back to active forecasting.');
+      await onReloadDetail(detail.scenario.id);
+      await onRefreshAll();
+    } catch (err) {
+      onNotify(`Error: ${err.message}`);
+    } finally {
+      setResolvingBusy(false);
+    }
+  };
+
   const handleRunForecast = async () => {
     if (!detail) return;
     setRunningForecast(true);
@@ -198,6 +240,7 @@ export default function ArenaView({
             >
               {scenarios.map((s) => (
                 <option key={s.id} value={s.id}>
+                  {s.status === 'resolved' ? '[RESOLVED] ' : ''}
                   {s.title}
                 </option>
               ))}
@@ -205,6 +248,15 @@ export default function ArenaView({
             <button className="btn btn-secondary" onClick={() => setShowNewModal(true)}>
               <Plus size={14} /> New Scenario
             </button>
+            {scenario.status !== 'resolved' && (
+              <button
+                className="btn btn-secondary"
+                style={{ borderColor: 'rgba(52, 211, 153, 0.45)', color: 'var(--emerald)' }}
+                onClick={() => setShowResolveBar((v) => !v)}
+              >
+                <CheckCircle2 size={14} /> Resolve Outcome
+              </button>
+            )}
             {scenarios.length > 1 && (
               <button
                 className="btn btn-ghost"
@@ -235,6 +287,109 @@ export default function ArenaView({
           </div>
         </div>
       </div>
+
+      {/* Inline Outcome Resolution Drawer OR Resolved Brier Banner */}
+      <AnimatePresence>
+        {showResolveBar && scenario.status !== 'resolved' && (
+          <motion.div
+            initial={{ opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: 'auto' }}
+            exit={{ opacity: 0, height: 0 }}
+            style={{ overflow: 'hidden' }}
+          >
+            <div
+              className="card"
+              style={{
+                borderColor: 'rgba(52, 211, 153, 0.45)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: 12,
+              }}
+            >
+              <div style={{ flex: 1, minWidth: 240 }}>
+                <div style={{ fontSize: 13.5, fontWeight: 700, marginBottom: 4 }}>
+                  Resolve Scenario & Calculate Brier Score
+                </div>
+                <input
+                  className="input"
+                  value={resolveNotes}
+                  onChange={(e) => setResolveNotes(e.target.value)}
+                  placeholder="Optional outcome note (what actually happened / source link)..."
+                />
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  className="btn btn-secondary"
+                  style={{ borderColor: 'rgba(52, 211, 153, 0.5)', color: 'var(--emerald)' }}
+                  disabled={resolvingBusy}
+                  onClick={() => handleResolveOutcome('yes')}
+                >
+                  <CheckCircle2 size={14} /> Happened (YES)
+                </button>
+                <button
+                  className="btn btn-secondary"
+                  style={{ borderColor: 'rgba(251, 113, 133, 0.5)', color: 'var(--rose)' }}
+                  disabled={resolvingBusy}
+                  onClick={() => handleResolveOutcome('no')}
+                >
+                  <XCircle size={14} /> Did Not Happen (NO)
+                </button>
+                <button className="btn btn-ghost" onClick={() => setShowResolveBar(false)}>
+                  Cancel
+                </button>
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {detail.brier_resolution && (
+        <div
+          className="card"
+          style={{
+            borderColor: 'rgba(52, 211, 153, 0.4)',
+            background: 'linear-gradient(135deg, rgba(52, 211, 153, 0.08), rgba(56, 189, 248, 0.05))',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: 14,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+            <Trophy size={20} color="var(--emerald)" />
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <span className={`badge ${detail.brier_resolution.outcome === 1 ? 'badge-costly' : 'badge-cheap'}`}>
+                  Resolved: {detail.brier_resolution.outcome_label}
+                </span>
+                <span className="badge badge-neutral mono">
+                  Brier Score: {detail.brier_resolution.brier_score.toFixed(3)} ({detail.brier_resolution.verdict})
+                </span>
+                <span className="badge badge-neutral mono">
+                  Edge vs 50/50: {detail.brier_resolution.skill_vs_coinflip_pct >= 0 ? '+' : ''}
+                  {detail.brier_resolution.skill_vs_coinflip_pct}%
+                </span>
+              </div>
+              {detail.brier_resolution.resolution_notes && (
+                <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 5 }}>
+                  {detail.brier_resolution.resolution_notes}
+                </div>
+              )}
+            </div>
+          </div>
+          <button
+            className="btn btn-secondary"
+            style={{ padding: '6px 11px', fontSize: 12 }}
+            disabled={resolvingBusy}
+            onClick={handleReopenScenario}
+          >
+            <RotateCcw size={13} /> Reopen Scenario
+          </button>
+        </div>
+      )}
 
       {/* Main Split: Left = Spatial Bargaining + Actors + 2x2 Matrix, Right = Forecast Council */}
       <div className="arena-grid">

@@ -25,10 +25,12 @@ from .models import (
     IngestPasteRequest,
     IngestUrlRequest,
     LLMSettingsUpdate,
+    ResolveScenarioRequest,
     ScenarioCreate,
     ScenarioSummaryOut,
     SourceScorecardOut,
 )
+from .services.brier_scoring import compute_global_scoreboard, compute_scenario_brier
 from .services.clustering import build_multi_source_clusters, synthesize_cluster_with_llm
 from .services.despin_analyzer import analyze_article_despin
 from .services.forecaster import generate_scenario_forecast
@@ -1022,6 +1024,8 @@ def list_scenarios() -> List[ScenarioSummaryOut]:
                     threshold=r["threshold"],
                     base_rate=r["base_rate"],
                     status=r["status"],
+                    resolved_outcome=r["resolved_outcome"],
+                    resolved_at=r["resolved_at"],
                     actor_count=actor_count,
                     latest_probability=latest_fc["probability"] if latest_fc else None,
                     latest_equilibrium=latest_fc["equilibrium_position"] if latest_fc else None,
@@ -1210,6 +1214,7 @@ def get_scenario_detail(scenario_id: int) -> Dict[str, Any]:
             ).fetchall()
         ]
         game = run_spatial_bargaining(actors, threshold=scenario["threshold"])
+        brier_res = compute_scenario_brier(conn, scenario)
 
     return {
         "scenario": scenario,
@@ -1217,7 +1222,62 @@ def get_scenario_detail(scenario_id: int) -> Dict[str, Any]:
         "game_theory": game,
         "evidence_log": evidence,
         "forecasts": forecasts,
+        "brier_resolution": brier_res,
     }
+
+
+@app.post("/api/scenarios/{scenario_id}/resolve")
+def resolve_scenario_endpoint(scenario_id: int, payload: ResolveScenarioRequest) -> Dict[str, Any]:
+    outcome_val = 1.0 if payload.outcome == "yes" else 0.0
+    now = utc_now_iso()
+    with get_conn() as conn:
+        srow = conn.execute("SELECT * FROM scenarios WHERE id = ?", (scenario_id,)).fetchone()
+        if not srow:
+            raise HTTPException(status_code=404, detail="Scenario not found")
+        _ensure_initial_forecast(conn, scenario_id)
+        conn.execute(
+            """
+            UPDATE scenarios
+            SET status = 'resolved',
+                resolved_outcome = ?,
+                resolution_notes = ?,
+                resolved_at = ?,
+                updated_at = ?
+            WHERE id = ?
+            """,
+            (outcome_val, payload.notes.strip(), now, now, scenario_id),
+        )
+        compute_source_scorecards(conn)
+    return get_scenario_detail(scenario_id)
+
+
+@app.post("/api/scenarios/{scenario_id}/reopen")
+def reopen_scenario_endpoint(scenario_id: int) -> Dict[str, Any]:
+    now = utc_now_iso()
+    with get_conn() as conn:
+        srow = conn.execute("SELECT * FROM scenarios WHERE id = ?", (scenario_id,)).fetchone()
+        if not srow:
+            raise HTTPException(status_code=404, detail="Scenario not found")
+        conn.execute(
+            """
+            UPDATE scenarios
+            SET status = 'active',
+                resolved_outcome = NULL,
+                resolution_notes = '',
+                resolved_at = NULL,
+                updated_at = ?
+            WHERE id = ?
+            """,
+            (now, scenario_id),
+        )
+        compute_source_scorecards(conn)
+    return get_scenario_detail(scenario_id)
+
+
+@app.get("/api/scoreboard")
+def get_scoreboard_endpoint() -> Dict[str, Any]:
+    with get_conn() as conn:
+        return compute_global_scoreboard(conn)
 
 
 @app.post("/api/scenarios/{scenario_id}/actors", response_model=ActorOut)

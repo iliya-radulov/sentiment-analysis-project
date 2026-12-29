@@ -89,3 +89,16 @@ Pits the two strongest opposing players head-to-head with two choices—**Compro
 * **What Would Change This Forecast:** Concrete real-world events to watch for next.
 * **Evidence Audit Log:** Keeps a transparent trail of every article applied and how many points it shifted each stakeholder.
 * **Top-Right Engine Pill (`Ollama` / `API`):** Click anytime to choose which local **Ollama** model runs on your Mac, or optionally switch to a Cloud API.
+
+---
+
+## 5. Outcome Resolution & Brier Scoreboard
+
+* **Resolving a Scenario:** In the **Strategic Arena**, click **Resolve Outcome** (`Happened (YES)` or `Did Not Happen (NO)`) once the real-world answer is known—or anytime you want to test scoring (click **Reopen Scenario** to undo in 1 click).
+* **Reading Your Brier Score (`0.000 → 1.000`, Lower = Better):**
+  * `0.000`: Perfect crystal ball.
+  * `0.001 – 0.090`: **Sharp Hit**.
+  * `0.091 – 0.250`: **Calibrated** (beats a 50/50 coin flip).
+  * `> 0.250`: **Miss** (worse than guessing 50/50).
+* **Game-Theory Edge & Source Feedback:** The **Scoreboard** compares your Brier score against the passive **Base Rate** and automatically credits sources in **Source Track Record** whose evidence pushed the forecast toward the real outcome.
+

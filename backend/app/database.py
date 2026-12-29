@@ -77,6 +77,9 @@ CREATE TABLE IF NOT EXISTS scenarios (
     threshold REAL NOT NULL DEFAULT 60.0,
     base_rate REAL NOT NULL DEFAULT 0.5,
     status TEXT NOT NULL DEFAULT 'active',
+    resolved_outcome REAL,
+    resolution_notes TEXT NOT NULL DEFAULT '',
+    resolved_at TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -153,6 +156,14 @@ def _run_migrations(conn: sqlite3.Connection) -> None:
     cols = {r[1] for r in conn.execute("PRAGMA table_info(analyses)").fetchall()}
     if "detected_language" not in cols:
         conn.execute("ALTER TABLE analyses ADD COLUMN detected_language TEXT NOT NULL DEFAULT 'en'")
+
+    sc_cols = {r[1] for r in conn.execute("PRAGMA table_info(scenarios)").fetchall()}
+    if "resolved_outcome" not in sc_cols:
+        conn.execute("ALTER TABLE scenarios ADD COLUMN resolved_outcome REAL")
+    if "resolution_notes" not in sc_cols:
+        conn.execute("ALTER TABLE scenarios ADD COLUMN resolution_notes TEXT NOT NULL DEFAULT ''")
+    if "resolved_at" not in sc_cols:
+        conn.execute("ALTER TABLE scenarios ADD COLUMN resolved_at TEXT")
 
 
 def init_db(seed_demo: bool = True) -> None:

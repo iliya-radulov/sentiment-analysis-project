@@ -211,6 +211,14 @@ export default function ManualModal({ onClose }) {
                 <li><strong>Evidence Audit Log:</strong> Tracks every article you applied and exact point shifts per player.</li>
               </ul>
             </div>
+            <div className="card-elevated">
+              <strong style={{ color: 'var(--text-primary)' }}>Outcome Resolution & Brier Scoreboard</strong>
+              <p style={{ margin: '6px 0 0' }}>
+                Click <strong>Resolve Outcome</strong> in the Arena when a real-world event concludes (<strong>YES</strong> or <strong>NO</strong>).
+                The <strong>Scoreboard</strong> tab tracks your <strong>Brier Score</strong> (<span className="mono">0.000</span> = perfect,{' '}
+                <span className="mono">0.250</span> = 50/50 coin flip, lower is better) and shows how much your game-theory updates beat naive base rates.
+              </p>
+            </div>
           </div>
         )}
 

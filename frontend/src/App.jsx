@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Radar, Newspaper, Sliders, Cpu, HelpCircle } from 'lucide-react';
+import { Radar, Newspaper, Sliders, Cpu, HelpCircle, Trophy } from 'lucide-react';
 import { api } from './api';
 import ReaderView from './components/ReaderView';
 import ArenaView from './components/ArenaView';
+import ScoreboardView from './components/ScoreboardView';
 import SettingsModal from './components/SettingsModal';
 import ManualModal from './components/ManualModal';
 
@@ -14,6 +15,7 @@ export default function App() {
   const [articles, setArticles] = useState([]);
   const [clustersData, setClustersData] = useState({ clusters: [], clustered_article_ids: [] });
   const [scorecards, setScorecards] = useState([]);
+  const [scoreboard, setScoreboard] = useState(null);
   const [scenarios, setScenarios] = useState([]);
   const [activeScenarioId, setActiveScenarioId] = useState(null);
   const [scenarioDetail, setScenarioDetail] = useState(null);
@@ -34,12 +36,13 @@ export default function App() {
 
   const loadAll = useCallback(async () => {
     try {
-      const [health, feedList, articleList, clusterResp, scorecardList, scenarioList] = await Promise.all([
+      const [health, feedList, articleList, clusterResp, scorecardList, scoreboardResp, scenarioList] = await Promise.all([
         api.getHealth(),
         api.listFeeds(),
         api.listArticles(),
         api.listClusters(),
         api.getSourceScorecards(),
+        api.getScoreboard(),
         api.listScenarios(),
       ]);
       setLlmStatus(health.llm);
@@ -47,6 +50,7 @@ export default function App() {
       setArticles(articleList);
       setClustersData(clusterResp);
       setScorecards(scorecardList);
+      setScoreboard(scoreboardResp);
       setScenarios(scenarioList);
 
       const targetId = activeScenarioId || scenarioList[0]?.id;
@@ -88,7 +92,9 @@ export default function App() {
   };
 
   const providerLabel = llmStatus
-    ? llmStatus.active_ready
+    ? llmStatus.active_provider === 'demo'
+      ? 'Interactive Portfolio Demo'
+      : llmStatus.active_ready
       ? llmStatus.active_provider === 'ollama'
         ? `Ollama (${llmStatus.ollama.selected_model})`
         : `API (${llmStatus.api.model})`
@@ -112,6 +118,13 @@ export default function App() {
           {[
             { id: 'arena', label: 'Strategic Arena', icon: Radar },
             { id: 'reader', label: 'De-Spin Reader', icon: Newspaper },
+            {
+              id: 'scoreboard',
+              label: scoreboard?.resolved_count
+                ? `Scoreboard (${scoreboard.resolved_count})`
+                : 'Scoreboard',
+              icon: Trophy,
+            },
           ].map((item) => {
             const Icon = item.icon;
             const active = tab === item.id;
@@ -172,10 +185,11 @@ export default function App() {
                 await handleSelectScenario(sid);
               }}
               onScenarioDeleted={handleScenarioDeleted}
+              onRefreshAll={loadAll}
               onNotify={notify}
             />
           </motion.main>
-        ) : (
+        ) : tab === 'reader' ? (
           <motion.main
             key="reader"
             initial={{ opacity: 0, y: 10 }}
@@ -194,6 +208,25 @@ export default function App() {
               onRefreshAll={loadAll}
               onAppliedToScenario={handleAppliedToScenario}
               onSpawnedScenario={handleAppliedToScenario}
+              onNotify={notify}
+            />
+          </motion.main>
+        ) : (
+          <motion.main
+            key="scoreboard"
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: 0.2 }}
+          >
+            <ScoreboardView
+              scoreboard={scoreboard}
+              scenarios={scenarios}
+              onOpenScenario={async (sid) => {
+                await handleSelectScenario(sid);
+                setTab('arena');
+              }}
+              onRefreshAll={loadAll}
               onNotify={notify}
             />
           </motion.main>

@@ -106,6 +106,11 @@ export default function SourceScorecardView({ scorecards = [] }) {
                 <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 4 }}>
                   {sc.analyzed_count} analyzed article(s) · {sc.costly_action_count} costly action(s) ·{' '}
                   {sc.cheap_talk_count} cheap talk · {sc.echo_count} echo(es) · {sc.arena_contributions} Arena update(s)
+                  {(sc.forecast_hits > 0 || sc.forecast_misses > 0) && (
+                    <span style={{ color: 'var(--emerald)', fontWeight: 600 }}>
+                      {' '}· Resolved outcomes: {sc.forecast_hits} hit / {sc.forecast_misses} miss
+                    </span>
+                  )}
                 </div>
               </div>
 
