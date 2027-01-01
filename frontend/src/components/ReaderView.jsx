@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { spinLabel } from '../spin';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Rss,
@@ -280,7 +281,7 @@ export default function ReaderView({
       const linkedin_post = [
         `I ran "${art.original_title}" (${art.source_name}) through an NLP de-spin analyzer to separate the actual body facts from headline framing.`,
         '',
-        `• Headline Spin Score: ${spin}/100 (${spin >= 65 ? 'Heavy Clickbait' : spin >= 35 ? 'Framed' : 'Grounded'})`,
+        `• Headline Spin Score: ${spin}/100 (${spinLabel(spin)})`,
         `• Signal Type: ${sig.toUpperCase()}`,
         `• What the full text actually says: ${an ? an.core_message : art.raw_text.slice(0, 260)}`,
         facts ? `\nKey Verifiable Facts:\n${facts}` : '',
@@ -638,8 +639,7 @@ export default function ReaderView({
             const divScore = an?.headline_divergence_score ?? 0;
             const spinColor =
               divScore >= 65 ? 'var(--rose)' : divScore >= 35 ? 'var(--amber)' : 'var(--emerald)';
-            const spinWord =
-              divScore >= 65 ? 'Clickbait' : divScore >= 35 ? 'Framed' : 'Grounded';
+            const spinWord = spinLabel(divScore);
             const srcTrust = credibilityBySource[(art.source_name || '').toLowerCase()];
             const trustColor = srcTrust
               ? srcTrust.credibility_pct >= 75

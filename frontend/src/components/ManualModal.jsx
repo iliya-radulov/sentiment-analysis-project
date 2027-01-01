@@ -135,9 +135,10 @@ export default function ManualModal({ onClose }) {
             <div className="card-elevated">
               <strong style={{ color: 'var(--text-primary)' }}>Headline Spin Score (0–100) & Languages</strong>
               <ul style={{ margin: '8px 0 0', paddingLeft: 18, display: 'grid', gap: 5 }}>
-                <li><strong>0–34 (Green):</strong> Headline accurately reflects the article body.</li>
-                <li><strong>35–64 (Amber):</strong> Noticeable framing spin or missing caveats.</li>
-                <li><strong>65–100 (Red, struck-through):</strong> Clickbait or contradicts the body text.</li>
+                <li>The LLM picks a word and the app turns it into the number. It compares the headline with the article only, not with the truth.</li>
+                <li><strong>Green:</strong> 0 matches · 25 loaded words (emotional or poetic, but no false claim).</li>
+                <li><strong>Amber:</strong> 50 exaggerates or leaves out an important caveat.</li>
+                <li><strong>Red, struck-through:</strong> 75 misleads (main claim not supported) · 100 contradicts the article.</li>
                 <li><strong>Language Badge (EN, BG, DE...):</strong> Articles in any language are detected and summarized in English so cross-country news can feed the same scenario.</li>
               </ul>
             </div>
@@ -200,7 +201,7 @@ export default function ManualModal({ onClose }) {
             <div className="card-elevated">
               <strong style={{ color: 'var(--text-primary)' }}>How the Probability % Is Calculated</strong>
               <p style={{ margin: '6px 0 0' }}>
-                Anchored to deterministic math (<strong>75%</strong> game-theory equilibrium + <strong>25%</strong> historical base rate) plus an AI adjustment of at most ±15 points. The panel shows both parts separately. The maths is exact, but the players&rsquo; numbers and the base rate are AI judgments unless you set them yourself.
+                Anchored to deterministic math (<strong>75%</strong> game-theory equilibrium + <strong>25%</strong> historical base rate) plus an AI adjustment of at most ±15 points. If one side can decide alone (leverage 100%), the others are not averaged in and the weights turn around: <strong>75%</strong> base rate + <strong>25%</strong> what the decider wants. The panel shows both parts separately. The maths is exact, but the players&rsquo; numbers and the base rate are AI judgments unless you set them yourself.
               </p>
             </div>
             <div className="card-elevated">

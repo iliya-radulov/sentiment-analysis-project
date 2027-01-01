@@ -22,6 +22,7 @@ from ..database import get_conn, utc_now_iso
 T = TypeVar("T")
 
 DEFAULT_TEMPERATURE = 0.2
+MAX_ANSWER_TOKENS = 4096  # real answers stay far below this; a model that rambles is stopped
 BUSY_WAITS = (5, 20)  # seconds before asking a busy server again; the model and the question stay the same
 DEFAULT_TIMEOUT = 300.0  # a full article takes a local 7B model a minute or more
 
@@ -235,7 +236,10 @@ def _call_ollama(
             # is where our instructions are. These two make it return an error instead.
             "truncate": False,
             "shift": False,
-            "options": {"temperature": temperature, "num_ctx": settings.ollama_num_ctx},
+            # Newer models "think" by default, for minutes and outside our answer format.
+            # Models that can't think ignore this.
+            "think": False,
+            "options": {"temperature": temperature, "num_ctx": settings.ollama_num_ctx, "num_predict": MAX_ANSWER_TOKENS},
             "messages": messages,
         },
         timeout,
@@ -246,6 +250,8 @@ def _call_ollama(
     except (KeyError, TypeError) as exc:
         raise LLMError("invalid_output", "Ollama's answer held no message.") from exc
     reply.prompt_tokens = data.get("prompt_eval_count")
+    if data.get("done_reason") == "length" and (data.get("eval_count") or 0) >= MAX_ANSWER_TOKENS:
+        raise LLMError("too_long", f"{model} kept writing and was stopped after {MAX_ANSWER_TOKENS} tokens.")
     if data.get("done_reason") == "length":
         raise LLMError(
             "too_long",

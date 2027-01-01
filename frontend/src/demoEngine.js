@@ -118,6 +118,25 @@ export function solveTwoPlayerMatrix(actors, eqPos) {
   };
 }
 
+// Same rule as find_decider and model_probability in the backend
+function findDecider(actors, threshold) {
+  const able = actors.filter((a) => a.leverage >= 0.995);
+  if (new Set(able.map((a) => Math.sign(a.position - threshold))).size !== 1) return null;
+  const position = able.reduce((s, a) => s + Number(a.position), 0) / able.length;
+  return {
+    names: able.map((a) => a.name),
+    position: Math.round(position * 100) / 100,
+    probability: Math.round(sigmoid((position - threshold) / 10) * 10000) / 10000,
+  };
+}
+
+function modelProbability(scenario, gt) {
+  const mixed = gt.decider
+    ? 0.75 * scenario.base_rate + 0.25 * gt.decider.probability
+    : 0.75 * gt.equilibrium_probability + 0.25 * scenario.base_rate;
+  return clamp(mixed, 0.03, 0.97);
+}
+
 export function runSpatialBargaining(actors, threshold = 58, rounds = 6) {
   if (!actors || actors.length === 0) {
     return {
@@ -130,6 +149,7 @@ export function runSpatialBargaining(actors, threshold = 58, rounds = 6) {
       coalitions: [],
       rounds: [],
       two_player_game: null,
+      decider: null,
     };
   }
   const n = actors.length;
@@ -212,11 +232,12 @@ export function runSpatialBargaining(actors, threshold = 58, rounds = 6) {
     coalitions: [],
     rounds: history,
     two_player_game: solveTwoPlayerMatrix(actors, eqPos),
+    decider: findDecider(actors, threshold),
   };
 }
 
 function buildForecastObject(id, scenario, actors, gt) {
-  const anchored = clamp(0.75 * gt.equilibrium_probability + 0.25 * scenario.base_rate, 0.03, 0.97);
+  const anchored = modelProbability(scenario, gt);
   const top = [...actors].sort((a, b) => b.leverage * b.salience - a.leverage * a.salience);
   const leads = top.slice(0, 2).map((a) => a.name).join(' & ');
   const dir = gt.equilibrium_position >= scenario.threshold ? 'above' : 'below';
@@ -229,7 +250,9 @@ function buildForecastObject(id, scenario, actors, gt) {
     llm_adjustment: 0,
     strategist_view: `After 6 rounds of spatial bargaining, coalition pressure pulls the equilibrium to ${gt.equilibrium_position.toFixed(1)}/100 (${dir} the ${scenario.threshold} threshold), anchored by ${leads}. ${gt.two_player_game?.regime_summary || ''}`,
     skeptic_view: `Base-rate anchoring (${Math.round(scenario.base_rate * 100)}%) and polarization (${gt.polarization_index.toFixed(2)}) caution against headline overreaction. ${gt.two_player_game?.cheap_talk_alert || 'Discount unverified cheap-talk bluffs until backed by costly commitments.'}`,
-    synthesis: `Blending the game-theory equilibrium (${Math.round(gt.equilibrium_probability * 100)}%) with the ${Math.round(scenario.base_rate * 100)}% base rate yields a calibrated forecast of ${Math.round(anchored * 100)}%.`,
+    synthesis: gt.decider
+      ? `${gt.decider.names.join(' and ')} can decide this alone, so the forecast of ${Math.round(anchored * 100)}% rests mainly on the ${Math.round(scenario.base_rate * 100)}% base rate.`
+      : `Blending the game-theory equilibrium (${Math.round(gt.equilibrium_probability * 100)}%) with the ${Math.round(scenario.base_rate * 100)}% base rate yields a calibrated forecast of ${Math.round(anchored * 100)}%.`,
     invalidation_triggers: [
       `A binding costly action shifting ${top[0]?.name || 'the lead player'} by more than 8 points.`,
       'Defection or formal alignment of the swing coalition bloc.',
@@ -513,7 +536,7 @@ function getScenarioDetailObj(id) {
     scenario: { ...sc, actors: undefined, evidence_log: undefined, forecasts: undefined },
     actors: sc.actors,
     game_theory: gt,
-    model_probability: clamp(0.75 * gt.equilibrium_probability + 0.25 * sc.base_rate, 0.03, 0.97),
+    model_probability: modelProbability(sc, gt),
     evidence_log: sc.evidence_log,
     forecasts: sc.forecasts,
     brier_resolution: computeBrierForScenario(sc),

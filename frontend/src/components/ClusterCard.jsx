@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { spinLabel } from '../spin';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Layers,
@@ -340,8 +341,6 @@ export default function ClusterCard({
                 const spin = m.headline_divergence_score;
                 const sColor =
                   spin >= 65 ? 'var(--rose)' : spin >= 35 ? 'var(--amber)' : 'var(--emerald)';
-                const spinLabel =
-                  spin >= 65 ? 'Clickbait' : spin >= 35 ? 'Framed' : 'Grounded';
                 const trustObj = credibilityBySource[(m.source_name || '').toLowerCase()];
                 const trustPct = trustObj ? trustObj.credibility_pct : null;
                 const tColor =
@@ -428,7 +427,7 @@ export default function ClusterCard({
                           }}
                         >
                           <span style={{ color: 'var(--text-muted)' }}>
-                            Headline Spin ({spinLabel})
+                            Headline Spin ({spinLabel(spin)})
                           </span>
                           <span className="mono" style={{ color: sColor, fontWeight: 700 }}>
                             {spin}/100

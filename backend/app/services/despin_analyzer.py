@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, List, Optional
 
-from .llm_provider import generate_json, require_between, require_text, text_list
+from .llm_provider import generate_json, require_text, text_list
 from .provenance import RULE_BASED
 
 
@@ -21,8 +21,9 @@ Return STRICT JSON matching this exact schema:
 {
   "detected_language": "<two-letter code of the original text>",
   "core_message": "2-3 clear English sentences stating what the body actually reports without spin.",
-  "headline_divergence_score": <integer 0 to 100>,
-  "spin_explanation": "1-2 English sentences comparing the headline against what the body actually supports.",
+  "headline_claim": "One English sentence: what someone who reads only the headline would believe.",
+  "spin_explanation": "1-2 English sentences comparing that belief with what the body actually supports.",
+  "headline_match": "matches | loaded | exaggerates | misleads | contradicts",
   "signal_type": "costly_action | mixed | cheap_talk",
   "hard_facts": ["Verifiable concrete fact, metric, study, or action 1", "..."],
   "cheap_talk": ["Unverified hype, speculation, or opinion claim 1", "..."],
@@ -38,9 +39,58 @@ Return STRICT JSON matching this exact schema:
   ]
 }
 Replace every <...> with your own judgment of THIS text.
-headline_divergence_score: 0 = the headline says exactly what the body supports, 50 = it exaggerates or leaves out an important caveat, 100 = the body contradicts it. It must agree with your spin_explanation.
+headline_match compares the headline ONLY with the body of this text, not with the truth or with your own view of the subject. Choose the first word that fits, and make it agree with your spin_explanation:
+- "matches": the body supports what the headline says, in neutral words.
+- "loaded": the headline is emotional, ironic, poetic or a slogan, but claims no fact that the body does not support.
+- "exaggerates": it claims more than the body supports, or leaves out an important caveat.
+- "misleads": its main claim is not supported by the body.
+- "contradicts": the body says the opposite.
 The three deltas say how this text changes what we know about the actor; use 0 only when it changes nothing.
 """
+
+
+# The model chooses a word; the app turns it into the 0-100 score. Asked for a number,
+# the same article got 0, 50, 50 and 30 from one model and 95 from another.
+HEADLINE_MATCH = {"matches": 0, "loaded": 25, "exaggerates": 50, "misleads": 75, "contradicts": 100}
+SIGNAL_TYPES = ("costly_action", "mixed", "cheap_talk")
+
+_TEXT, _NUMBER = {"type": "string"}, {"type": "number"}
+
+
+def _list_of(items: Dict[str, Any], most: int) -> Dict[str, Any]:
+    return {"type": "array", "maxItems": most, "items": items}
+
+
+def _object(properties: Dict[str, Any]) -> Dict[str, Any]:
+    return {"type": "object", "properties": properties, "required": list(properties)}
+
+
+# In this order: the model explains the headline before it chooses the word
+DESPIN_SCHEMA = _object(
+    {
+        "detected_language": _TEXT,
+        "core_message": _TEXT,
+        "headline_claim": _TEXT,
+        "spin_explanation": _TEXT,
+        "headline_match": {"type": "string", "enum": list(HEADLINE_MATCH)},
+        "signal_type": {"type": "string", "enum": list(SIGNAL_TYPES)},
+        "hard_facts": _list_of(_TEXT, 8),
+        "cheap_talk": _list_of(_TEXT, 8),
+        "primary_evidence": _list_of(_TEXT, 6),
+        "extracted_actors": _list_of(
+            _object(
+                {
+                    "actor": _TEXT,
+                    "stance_summary": _TEXT,
+                    "position_delta": _NUMBER,
+                    "salience_delta": _NUMBER,
+                    "credibility_delta": _NUMBER,
+                }
+            ),
+            8,
+        ),
+    }
+)
 
 
 CLICKBAIT_PATTERNS = [
@@ -180,8 +230,11 @@ def _unicode_words(text: str, min_len: int = 4) -> set[str]:
 
 def _validate_llm_analysis(raw: Dict[str, Any], fallback_lang: str) -> Dict[str, Any]:
     signal_type = require_text(raw, "signal_type").lower()
-    if signal_type not in {"costly_action", "mixed", "cheap_talk"}:
+    if signal_type not in SIGNAL_TYPES:
         raise ValueError(f"'signal_type' has the unknown value '{signal_type[:60]}'")
+    match = require_text(raw, "headline_match").lower()
+    if match not in HEADLINE_MATCH:
+        raise ValueError(f"'headline_match' has the unknown value '{match[:60]}'")
 
     actors_raw = raw.get("extracted_actors") or []
     if not isinstance(actors_raw, list):
@@ -203,7 +256,7 @@ def _validate_llm_analysis(raw: Dict[str, Any], fallback_lang: str) -> Dict[str,
     return {
         "detected_language": str(raw.get("detected_language") or fallback_lang).lower().strip()[:10] or fallback_lang,
         "core_message": require_text(raw, "core_message"),
-        "headline_divergence_score": int(round(require_between(raw, "headline_divergence_score", 0, 100))),
+        "headline_divergence_score": HEADLINE_MATCH[match],
         "spin_explanation": require_text(raw, "spin_explanation"),
         "signal_type": signal_type,
         "hard_facts": text_list(raw, "hard_facts", 8),
@@ -323,5 +376,6 @@ def analyze_article_despin(
         user_prompt,
         purpose="despin",
         validate=lambda raw: _validate_llm_analysis(raw, detected_hint),
+        schema=DESPIN_SCHEMA,
     )
     return {**result, "provider_used": provider_used}

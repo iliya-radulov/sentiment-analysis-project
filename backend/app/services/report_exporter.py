@@ -45,6 +45,12 @@ def build_scenario_reports(detail: Dict[str, Any], polish_with_llm: bool = False
     prob_pct = round(float(latest_fc["probability"]) * 100)
     eq_pos = float(gt.get("equilibrium_position", 50.0))
     threshold = float(scenario.get("threshold", 58.0))
+    decider = gt.get("decider")
+    decider_line = (
+        f"{' and '.join(decider['names'])} can decide this alone, so the forecast rests on the base rate, not on the bargaining equilibrium."
+        if decider
+        else ""
+    )
     stability_pct = round(float(gt.get("stability_score", 0.5)) * 100)
     lean_word = (
         "Likely — leans Yes"
@@ -86,6 +92,7 @@ def build_scenario_reports(detail: Dict[str, Any], polish_with_llm: bool = False
         "",
         f"Model Output → {prob_pct}% probability ({lean_word})",
         f"• Bargaining Equilibrium: {eq_pos:.1f}/100 (tipping threshold: {threshold:.0f}, coalition stability: {stability_pct}%)",
+        *([f"• {decider_line}"] if decider else []),
         f"• Top Rivals Matrix: {regime}",
     ]
     if recent_ev:
@@ -131,7 +138,7 @@ def build_scenario_reports(detail: Dict[str, Any], polish_with_llm: bool = False
 **Forecast Question:** {scenario['question']}  
 **Calibrated Probability:** **{prob_pct}%** ({lean_word})  
 **Bargaining Equilibrium:** `{eq_pos:.1f} / 100` *(Threshold: `{threshold:.0f}` · Stability: `{stability_pct}%` · Base Rate: `{round(float(scenario.get('base_rate', 0.5)) * 100)}%`)*  
-**Scale:** `{scenario['axis_low_label']}` ↔ `{scenario['axis_high_label']}`
+{f"**Decider:** {decider_line}  " + chr(10) if decider else ""}**Scale:** `{scenario['axis_low_label']}` ↔ `{scenario['axis_high_label']}`
 
 ---
 

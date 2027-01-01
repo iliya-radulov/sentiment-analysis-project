@@ -10,7 +10,7 @@ MODEL = "fake-model:7b"
 ANALYSIS = {
     "detected_language": "en",
     "core_message": "The draft keeps an exemption for small startups.",
-    "headline_divergence_score": 88,
+    "headline_match": "misleads",
     "spin_explanation": "The headline claims a ban the body does not support.",
     "signal_type": "mixed",
     "hard_facts": ["The draft exempts startups below 10^25 FLOP."],
@@ -65,6 +65,7 @@ class FakeOllama:
         self.busy = 0  # answer HTTP 503 this many times first
         self.http_error = "model crashed"
         self.done_reason = "stop"
+        self.eval_count = 100
         self.queue = []  # answers to use first, one per call
         self.fail_on = None  # part of a system prompt that gets garbage
         self.requests = []
@@ -99,6 +100,7 @@ class FakeOllama:
                         "message": {"content": outer.reply_to("\n".join(m["content"] for m in body["messages"]))},
                         "done_reason": outer.done_reason,
                         "prompt_eval_count": 1234,
+                        "eval_count": outer.eval_count,
                     },
                 )
 

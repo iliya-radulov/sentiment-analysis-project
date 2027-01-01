@@ -44,7 +44,8 @@ def test_garbage_reply_keeps_article_but_gives_no_analysis(client, ollama):
     "broken",
     [
         {"core_message": ""},
-        {"headline_divergence_score": None},
+        {"headline_match": None},
+        {"headline_match": "95"},
         {"signal_type": "costly_action | mixed | cheap_talk"},
         {"hard_facts": "one string"},
         {"extracted_actors": [{"actor": "X", "position_delta": "a lot"}]},
@@ -232,6 +233,7 @@ def test_long_prompts_are_never_cut_silently(client, ollama):
     sent = ollama.requests[0]
     assert sent["options"]["num_ctx"] == 16384
     assert sent["truncate"] is False and sent["shift"] is False
+    assert sent["think"] is False and sent["options"]["num_predict"] == 4096
 
     ollama.http_status, ollama.http_error = 400, "the prompt is longer than the context length"
     assert "Nothing was cut" in paste(client)["analysis_error"]
@@ -241,6 +243,9 @@ def test_long_prompts_are_never_cut_silently(client, ollama):
     art = paste(client)
     assert art["analysis"] is None
     assert "OLLAMA_NUM_CTX" in art["analysis_error"]
+
+    ollama.eval_count = 4096
+    assert "kept writing" in paste(client)["analysis_error"]
 
 
 def test_api_key_is_not_logged(client, ollama, monkeypatch):
@@ -315,3 +320,14 @@ def test_v1_database_migration(tmp_path, monkeypatch, ollama):
         paste(c)  # invented actors are not offered to the LLM as known stakeholders
         known = ollama.requests[-1]["messages"][1]["content"].split("FULL TEXT")[0]
         assert "EU AI Office" in known and "Remarks," not in known and "But" not in known
+
+
+def test_spin_is_a_word_that_the_app_turns_into_a_number(client, ollama):
+    scores = []
+    for word in ("matches", "loaded", "exaggerates", "misleads", "contradicts"):
+        ollama.override = json.dumps({**ANALYSIS, "headline_match": word})
+        scores.append(paste(client)["analysis"]["headline_divergence_score"])
+    assert scores == [0, 25, 50, 75, 100]
+
+    fields = list(ollama.requests[-1]["format"]["properties"])
+    assert fields.index("spin_explanation") < fields.index("headline_match")

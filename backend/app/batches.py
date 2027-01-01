@@ -20,7 +20,7 @@ router = APIRouter()
 _worker_lock = threading.Lock()
 
 # These would fail every further run in the same way.
-STOP_CODES = SETUP_ERROR_CODES | {"prompt_too_long"}
+STOP_CODES = SETUP_ERROR_CODES | {"prompt_too_long", "timeout"}
 
 
 # What the running batch is doing right now, for the Runs page
@@ -62,6 +62,8 @@ def load_batch(batch_id: int) -> Dict[str, Any]:
     for row in rows:
         run = dict(row)
         run["actors"] = json.loads(run.pop("actors_json"))
+        if run["error"] is None:  # older runs were stored with older maths
+            run.update(math_result(run["actors"], batch["threshold"], run["base_rate"]))
         runs.append(run)
     batch["runs"] = runs
     batch["progress"] = _progress.get(batch_id)

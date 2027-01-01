@@ -108,6 +108,7 @@ export default function ForecastPanel({ detail, onRunForecast, onReload = async 
   const isRuleScenario = detail?.scenario?.generated_by === 'rule-based';
   const currentEq = detail?.game_theory?.equilibrium_position;
   const mathNow = detail?.model_probability;
+  const decider = detail?.game_theory?.decider;
   const isStale =
     latest &&
     (latest.model_probability != null && mathNow !== undefined
@@ -213,6 +214,12 @@ export default function ForecastPanel({ detail, onRunForecast, onReload = async 
                   ? 'No forecast: v1 invented the actors in this scenario with fixed rules after an LLM call failed. Spawn a new scenario from its article.'
                   : 'No LLM forecast yet. Run one to get the strategist and skeptic views.')}
             </p>
+            {decider && !isRuleScenario && (
+              <div style={{ marginTop: 8, fontSize: 12, lineHeight: 1.5, color: 'var(--accent)' }}>
+                <strong>{decider.names.join(' and ')}</strong> can decide this alone (leverage 100%), so the forecast rests on the
+                base rate, not on the bargaining result. If that is wrong, lower the leverage.
+              </div>
+            )}
             {isStale && (
               <div style={{ marginTop: 8, fontSize: 12, color: 'var(--amber)' }}>
                 The scenario has changed since this forecast: the maths now gives {pct(mathNow)}. Re-run it.
@@ -229,7 +236,11 @@ export default function ForecastPanel({ detail, onRunForecast, onReload = async 
                   <Breakdown forecast={latest} />
                 </span>
                 <br />
-                maths = 75% bargaining + 25% base rate · {latest.provider_used}
+                {!isStale &&
+                  (decider
+                    ? 'maths = 75% base rate + 25% what the decider wants · '
+                    : 'maths = 75% bargaining + 25% base rate · ')}
+                {latest.provider_used}
               </div>
             )}
           </div>

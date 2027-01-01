@@ -180,3 +180,17 @@ def test_progress_names_the_player(client, ollama, monkeypatch):
         seen.add(batch["progress"])
         time.sleep(0.03)
     assert "Run 1: rating player 2 of 2: Large labs" in seen and batch["progress"] is None
+
+
+def test_lone_decider_reaches_runs_scenario_and_report(client, ollama):
+    aid = article(client)
+    ollama.queue = one_run(0.9, player("United States", "HIGH", "clearly", "decisive"),
+                           player("Cuba", "LOW", "clearly", "strong"), player("China", "LOW", "clearly", "strong"))
+    batch = wait(client, start(client, aid, 1))
+    assert batch["runs"][0]["decider"]["names"] == ["United States"]
+    assert batch["runs"][0]["probability"] == batch["summary"]["consensus"]["probability"] > 0.85
+
+    detail = client.post(f"/api/batches/{batch['id']}/scenario").json()
+    assert detail["game_theory"]["decider"]["names"] == ["United States"]
+    assert detail["forecasts"][0]["model_probability"] == batch["summary"]["consensus"]["probability"]
+    assert '"decider"' in ollama.requests[-1]["messages"][1]["content"]

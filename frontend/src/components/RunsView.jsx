@@ -197,6 +197,12 @@ export default function RunsView({ batchId, onSelectBatch, onScenarioCreated, on
               The model did not judge the players one by one, so a narrow range means nothing here.
             </div>
           )}
+          {s.consensus?.decider && (
+            <div style={{ marginTop: 14, padding: '10px 12px', borderRadius: 8, border: '1px solid var(--accent)', fontSize: 13, lineHeight: 1.5 }}>
+              <strong style={{ color: 'var(--accent)' }}>{s.consensus.decider.names.join(' and ')} can decide this alone.</strong>{' '}
+              The other players are shown, but not averaged in: the result is 75% base rate + 25% what the decider wants. So check the base rate first.
+            </div>
+          )}
           <ProbabilityStrip runs={good} consensus={s.consensus} />
           {!s.consensus && (
             <p style={{ margin: '12px 0 0', fontSize: 12.5, color: 'var(--amber)' }}>

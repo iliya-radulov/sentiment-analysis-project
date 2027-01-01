@@ -35,11 +35,12 @@ def number_pattern(actors: List[Dict[str, Any]]) -> Optional[str]:
     return next((name for name, n in hits.items() if n >= 2), None)
 
 
-def math_result(actors: List[Dict[str, Any]], threshold: float, base_rate: float) -> Dict[str, float]:
+def math_result(actors: List[Dict[str, Any]], threshold: float, base_rate: float) -> Dict[str, Any]:
     game = run_spatial_bargaining(actors, threshold=threshold)
     return {
         "equilibrium_position": game["equilibrium_position"],
         "probability": round(model_probability({"base_rate": base_rate}, game), 4),
+        "decider": game["decider"],
     }
 
 

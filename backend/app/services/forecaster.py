@@ -12,6 +12,7 @@ You receive:
 2. Deterministic Spatial Bargaining & 2-Actor Nash Equilibrium results.
 3. Recent de-spun evidence applied to stakeholder states.
 4. "model_probability": the probability that the answer to the question is YES, from that math and the base rate.
+5. "decider": if not null, these players can settle the question without anyone else. model_probability then rests on the base rate and on what they want, and NOT on the bargaining result. Discuss whether they will change course, not the balance between all actors.
 
 Produce STRICT JSON with two distinct voices and a calibrated synthesis:
 {
@@ -36,10 +37,18 @@ def _clamp(val: float, lo: float, hi: float) -> float:
 
 
 def model_probability(scenario: Dict[str, Any], game_result: Dict[str, Any]) -> float:
-    """The math alone: 75% bargaining result + 25% base rate, before any LLM adjustment."""
-    return _clamp(
-        0.75 * float(game_result["equilibrium_probability"]) + 0.25 * float(scenario["base_rate"]), 0.03, 0.97
-    )
+    """
+    The math alone, before any LLM adjustment: 75% bargaining result + 25% base rate.
+
+    When one side can decide alone there is nothing to bargain about: 75% base rate +
+    25% what the decider wants. It could have acted before, so history counts more.
+    Both weights are judgment calls; only resolved questions can show if they are right.
+    """
+    base_rate = float(scenario["base_rate"])
+    decider = game_result["decider"]
+    if decider:
+        return _clamp(0.75 * base_rate + 0.25 * decider["probability"], 0.03, 0.97)
+    return _clamp(0.75 * float(game_result["equilibrium_probability"]) + 0.25 * base_rate, 0.03, 0.97)
 
 
 def generate_scenario_forecast(
@@ -70,6 +79,7 @@ def generate_scenario_forecast(
             "baseline_weighted_median": game_result["baseline_weighted_median"],
             "equilibrium_position": eq_pos,
             "equilibrium_probability": eq_prob,
+            "decider": game_result["decider"],
             "polarization_index": game_result["polarization_index"],
             "two_player_regime": (game_result.get("two_player_game") or {}).get("regime_summary"),
             "cheap_talk_alert": (game_result.get("two_player_game") or {}).get("cheap_talk_alert"),

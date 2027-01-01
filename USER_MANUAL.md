@@ -25,10 +25,13 @@ Welcome to **SignalGame**! Instead of trusting dramatic headlines at face value,
 ### Reading an Article Card
 * **De-Spun Core Message:** A plain-English summary of what the full body text actually says—shown *before* the original headline so you aren't anchored by clickbait.
 * **Language Badge (`EN`, `BG`, `DE`, etc.):** Automatically detects the original language and translates the analysis into English so articles from different countries can feed into the same scenario.
-* **Headline Spin (`0/100` to `100/100`):** Measures how much the headline exaggerates, omits caveats, or contradicts the body text.
-  * `0–34` *(Green)*: Accurate, grounded headline.
-  * `35–64` *(Amber)*: Moderate framing spin or missing context.
-  * `65–100` *(Red, struck-through)*: Heavy clickbait or misleading title.
+* **Headline Spin (`0/100` to `100/100`):** Measures how much the headline exaggerates, omits caveats, or contradicts the body text. The LLM picks a word and the app turns it into the number, so models can be compared. It compares the headline with the article only, not with the truth.
+  * `0` *(Green)*: Matches the article.
+  * `25` *(Green)*: Loaded words: emotional, ironic or poetic, but no unsupported claim.
+  * `50` *(Amber)*: Exaggerates, or leaves out an important caveat.
+  * `75` *(Red, struck-through)*: Misleads: the main claim is not supported by the article.
+  * `100` *(Red, struck-through)*: The article says the opposite.
+  * Other numbers come from analyses made before this scale. Re-analyze those articles before comparing them.
 * **Signal Type Badges:**
   * **Costly Action** *(Green)*: Concrete actions that cost money, legal commitment, or effort (laws signed, formal filings, products shipped, empirical studies). *Moves forecasts strongly.*
   * **Mixed Signal** *(Amber)*: Real facts mixed with commentary or speculation. *Moves forecasts moderately.*
@@ -89,7 +92,7 @@ Pits the two strongest opposing players head-to-head with two choices—**Compro
 
 ## 4. Forecasting Council & Top-Right Engine Pill
 
-* **Probability Gauge (`%`):** Combines the deterministic game-theory equilibrium (`75%` weight) with the historical **Base Rate** (`25%` weight), plus an AI adjustment of at most ±15 points. The panel shows the parts separately, for example `70.0% maths − 5.0 LLM = 65.0%`; the white line in the history is the maths alone.
+* **Probability Gauge (`%`):** Combines the deterministic game-theory equilibrium (`75%` weight) with the historical **Base Rate** (`25%` weight), plus an AI adjustment of at most ±15 points. **If one side can decide alone** (a player with leverage `100%`, or several who want the same side), there is nothing to bargain about: the weights turn around to `75%` base rate + `25%` what the decider wants, and the panel says so. Lower that player's leverage to go back to bargaining. The panel shows the parts separately, for example `70.0% maths − 5.0 LLM = 65.0%`; the white line in the history is the maths alone.
 * **Base rate:** How often this kind of question ends in YES, with the AI's reason for it. Click **Edit** to set your own; it is locked once the outcome is known.
 * **Stakeholder Strategist vs. Base-Rate Skeptic:** Two opposing analytical voices—one explaining why power dynamics point one way, the other warning what could go wrong or where hype might mislead you.
 * **What Would Change This Forecast:** Concrete real-world events to watch for next.

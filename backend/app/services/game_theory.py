@@ -22,6 +22,29 @@ def _sigmoid(x: float) -> float:
     return 1.0 / (1.0 + math.exp(-x))
 
 
+# The rating "decisive": can bring the outcome about or block it alone
+DECISIVE_LEVERAGE = 0.995
+
+
+def find_decider(actors: List[Dict[str, Any]], threshold: float) -> Dict[str, Any] | None:
+    """
+    The players who can settle the question without anyone else, when they all want the
+    same side. None when nobody can, or when they oppose each other: that is bargaining.
+
+    China's wish does not lift US sanctions, so the others must not be averaged in here.
+    """
+    able = [a for a in actors if float(a["leverage"]) >= DECISIVE_LEVERAGE]
+    sides = {(float(a["position"]) > threshold) - (float(a["position"]) < threshold) for a in able}
+    if len(sides) != 1:
+        return None
+    position = sum(float(a["position"]) for a in able) / len(able)
+    return {
+        "names": [a["name"] for a in able],
+        "position": round(position, 2),
+        "probability": round(_sigmoid((position - threshold) / 10.0), 4),
+    }
+
+
 def run_spatial_bargaining(
     actors: List[Dict[str, Any]],
     threshold: float = 58.0,
@@ -51,6 +74,7 @@ def run_spatial_bargaining(
             "coalitions": [],
             "rounds": [],
             "two_player_game": None,
+            "decider": None,
         }
 
     names = [a["name"] for a in actors]
@@ -188,6 +212,7 @@ def run_spatial_bargaining(
         "coalitions": coalitions,
         "rounds": history,
         "two_player_game": two_player,
+        "decider": find_decider(actors, threshold),
     }
 
 
