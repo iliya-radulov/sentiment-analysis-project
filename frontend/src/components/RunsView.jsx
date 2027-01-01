@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Repeat, Trash2, Wand2, XCircle } from 'lucide-react';
+import { ChevronDown, ChevronRight, Repeat, Trash2, Wand2, XCircle } from 'lucide-react';
 import { api } from '../api';
 
 const pct = (p) => `${Math.round(p * 100)}%`;
@@ -52,12 +52,52 @@ function ProbabilityStrip({ runs, consensus }) {
   );
 }
 
+function Sides({ player, batch }) {
+  const { low, undecided, high } = player.sides;
+  const parts = [
+    [low, `“${batch.axis_low_label}”`],
+    [high, `“${batch.axis_high_label}”`],
+    [undecided, 'undecided'],
+  ].filter(([n]) => n > 0).sort((a, b) => b[0] - a[0]);
+  return (
+    <div style={{ fontSize: 11.5, marginTop: 3, color: parts.length > 1 ? 'var(--amber)' : 'var(--text-secondary)' }}>
+      {parts.map(([n, text]) => `${n} of ${player.appears} runs: ${text}`).join(' · ')}
+    </div>
+  );
+}
+
+// What the model wrote about one player in every run
+function Reasons({ player, batch, runs }) {
+  const t = batch.threshold;
+  const usual = Math.sign(player.position.median - t);
+  return (
+    <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: 10 }}>
+      {runs.map((run) => {
+        const a = run.actors.find((x) => x.name.toLowerCase() === player.name.toLowerCase());
+        if (!a) return <li key={run.idx} style={{ color: 'var(--text-muted)' }}>Run {run.idx}: not named</li>;
+        const side = Math.sign(a.position - t);
+        const other = side !== usual;
+        return (
+          <li key={run.idx} style={{ borderLeft: `3px solid ${other ? 'var(--amber)' : 'var(--border)'}`, paddingLeft: 10, lineHeight: 1.5 }}>
+            <strong style={{ color: other ? 'var(--amber)' : 'var(--text-primary)' }}>
+              Run {run.idx}: {side === 0 ? 'undecided' : side > 0 ? batch.axis_high_label : batch.axis_low_label} ({a.position}){other && ' · differs'}
+            </strong>
+            <div style={{ color: 'var(--text-muted)' }}>Described as: {a.role}</div>
+            <div style={{ color: 'var(--text-secondary)' }}>{a.notes}</div>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 const cell = { padding: '9px 10px', textAlign: 'left', verticalAlign: 'top', borderTop: '1px solid var(--border)' };
 
 export default function RunsView({ batchId, onSelectBatch, onScenarioCreated, onNotify }) {
   const [batches, setBatches] = useState(null);
   const [batch, setBatch] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [openPlayer, setOpenPlayer] = useState(null);
   const running = batch?.status === 'running';
 
   // Load the list and the selected batch; keep polling while it runs
@@ -216,7 +256,7 @@ export default function RunsView({ batchId, onSelectBatch, onScenarioCreated, on
         <div className="card">
           <h3 style={{ margin: 0, fontSize: 15 }}>Players across the runs</h3>
           <p style={{ margin: '4px 0 12px', fontSize: 12.5, color: 'var(--text-muted)' }}>
-            Median, then lowest–highest. Faded players appear in fewer than half of the runs and are left out of the scenario.
+            Median, then lowest–highest. Faded players appear in fewer than half of the runs and are left out of the scenario. Click a player to read the model&rsquo;s reasons in every run.
           </p>
           <div style={{ overflowX: 'auto' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
@@ -229,11 +269,19 @@ export default function RunsView({ batchId, onSelectBatch, onScenarioCreated, on
               </thead>
               <tbody>
                 {s.players.map((p) => (
-                  <tr key={p.name} style={{ opacity: p.stable ? 1 : 0.5 }}>
+                  <React.Fragment key={p.name}>
+                  <tr style={{ opacity: p.stable ? 1 : 0.5 }}>
                     <td style={cell}>
-                      <strong>{p.name}</strong>
+                      <button
+                        aria-expanded={openPlayer === p.name}
+                        onClick={() => setOpenPlayer(openPlayer === p.name ? null : p.name)}
+                        style={{ display: 'flex', alignItems: 'center', gap: 5, padding: 0, border: 0, background: 'none', color: 'inherit', font: 'inherit', fontWeight: 700, textAlign: 'left', cursor: 'pointer' }}
+                      >
+                        {openPlayer === p.name ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                        {p.name}
+                      </button>
                       <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>{p.role}</div>
-                      {p.switches_side && <div style={{ fontSize: 11.5, color: 'var(--amber)' }}>Switches sides between runs</div>}
+                      <Sides player={p} batch={batch} />
                     </td>
                     <td className="mono" style={cell}>{p.appears}/{s.runs}</td>
                     <td className="mono" style={{ ...cell, color: p.in_article ? undefined : 'var(--amber)' }} title="Runs whose quote about this player really is in the article">
@@ -244,6 +292,14 @@ export default function RunsView({ batchId, onSelectBatch, onScenarioCreated, on
                     <td className="mono" style={cell}><Range value={p.salience} format={pct} /></td>
                     <td className="mono" style={cell}><Range value={p.credibility} format={pct} /></td>
                   </tr>
+                  {openPlayer === p.name && (
+                    <tr>
+                      <td colSpan={7} style={{ padding: '4px 10px 16px 28px' }}>
+                        <Reasons player={p} batch={batch} runs={good} />
+                      </td>
+                    </tr>
+                  )}
+                  </React.Fragment>
                 ))}
               </tbody>
             </table>

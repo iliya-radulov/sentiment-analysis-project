@@ -6,7 +6,7 @@ import pytest
 from conftest import MODEL, QUESTION
 
 from app.services.scenario_generator import canonical_name
-from app.services.stability import number_pattern
+from app.services.stability import number_pattern, summarize
 
 FRAME = {**QUESTION, "threshold": 50}
 TEXT = "The EU AI Office drafted it. " + "Filler sentence. " * 2000 + "At the very end, Russia objects."
@@ -194,3 +194,26 @@ def test_lone_decider_reaches_runs_scenario_and_report(client, ollama):
     assert detail["game_theory"]["decider"]["names"] == ["United States"]
     assert detail["forecasts"][0]["model_probability"] == batch["summary"]["consensus"]["probability"]
     assert '"decider"' in ollama.requests[-1]["messages"][1]["content"]
+
+
+def _rated(name, position, notes, leverage=0.75, salience=0.75, credibility=0.75):
+    return {"name": name, "role": notes, "notes": notes, "in_article": True, "position": position,
+            "leverage": leverage, "salience": salience, "credibility": credibility}
+
+
+def test_explanation_comes_from_a_run_on_the_median_side():
+    """Real case: Russia's median was 17.5, but the Arena showed run 1's reason for 82.5."""
+    runs = [{"base_rate": 0.85, "base_rate_reason": "r", "probability": 0.8,
+             "actors": [_rated("Russia", p, f"wants {p}"), _rated("United States", 82.5, "keep")]}
+            for p in (82.5, 17.5, 17.5)]
+    summary = summarize(runs, 50)
+    russia = next(p for p in summary["players"] if p["name"] == "Russia")
+    assert russia["sides"] == {"low": 2, "undecided": 0, "high": 1}
+    assert next(a for a in summary["consensus"]["actors"] if a["name"] == "Russia")["notes"] == "wants 17.5"
+
+
+def test_players_sharing_some_words_are_not_called_identical():
+    """Real run 2 of batch 10: rated one by one, with different leverage and salience."""
+    levels = [(1, 1, 1), (1, 1, .75), (.75, 1, .75), (.75, 1, .75), (.75, .75, .75), (.75, 1, .75), (.75, .75, .75)]
+    assert number_pattern([_rated(str(i), 50, "", *x) for i, x in enumerate(levels)]) is None
+    assert number_pattern([_rated(str(i), 50, "") for i in range(5)]) == "identical"
