@@ -45,8 +45,13 @@ Toggle **Story Clusters** at the top of the Reader to automatically group multip
 * **AI Cross-Compare:** Uses your local Ollama / API to write a crisp comparison of what each source emphasized, exaggerated, or left out.
 
 ### Card Action Buttons
-* **Re-analyze:** Re-runs the NLP extraction using your currently selected AI model.
-* **Spawn Scenario:** Creates a **brand-new Game-Theory Arena** directly from that article (auto-generating the forecast question, the `0–100` scale, and 3–6 real stakeholders).
+* **Analyze with LLM / Re-analyze:** Runs the extraction with your currently selected AI model. If it fails, the card shows why and keeps any earlier analysis.
+* **Rule-based reading:** For an article without an analysis. Fixed text rules pick out likely facts and hype. It is only a reading aid and never feeds clusters, source scores or forecasts.
+* **Spawn Scenario:** Two steps:
+  1. **Set the question.** Write it, let the LLM suggest it, or reuse an earlier one. Check that `100` really means YES.
+  2. **Run it several times.** Each run gets the same question and the whole article, and the LLM names the players anew, then rates **each player in a separate call**, in words ("weak", "strong", "decisive") that the app turns into numbers. A warning appears when the ratings follow the order of the list instead of the players. The **Runs** tab shows how often each player appears, whether its quote really is in the article, and the range of every number. **Create scenario from medians** uses the players named in at least half of the runs.
+
+  A narrow range means the model repeats itself. It does not mean the forecast is right: only resolved questions on the Scoreboard can show that.
 * **Apply →:** Feeds this article's evidence into an **existing** scenario to update stakeholder positions and re-calculate the forecast.
 * **Inspect Hard Facts, Cheap Talk & Extracted Actors:** Expands the card to compare verified facts side-by-side against hype and view the raw full text.
 
@@ -66,7 +71,7 @@ Toggle **Story Clusters** at the top of the Reader to automatically group multip
 
 ### The 4 Stakeholder Sliders ("What-If" Testing)
 Drag any slider in the **Stakeholder State Table** to test *"What if this player changed their mind or lost power?"*:
-* **Position (`0–100`):** Which outcome the stakeholder currently pushes for.
+* **Wanted outcome (`0–100`):** Which result the stakeholder wants, not how tough it is. To make a player tougher, move it towards the end it wants and raise Salience.
 * **Leverage (`5–100%`):** Their real-world power, budget, legal authority, or market share *(controls bubble size)*.
 * **Salience (`5–100%`):** How intensely they care about this issue right now vs. being distracted elsewhere *(controls bubble glow; high leverage + high salience = stubborn resistance to pressure)*.
 * **Credibility (`5–100%`):** Whether their past threats and promises hold up. Low credibility flags potential bluffing and reduces their pull on others.
@@ -84,17 +89,19 @@ Pits the two strongest opposing players head-to-head with two choices—**Compro
 
 ## 4. Forecasting Council & Top-Right Engine Pill
 
-* **Probability Gauge (`%`):** Combines the deterministic game-theory equilibrium (`75%` weight) with the historical **Base Rate** (`25%` weight), plus bounded AI refinement.
+* **Probability Gauge (`%`):** Combines the deterministic game-theory equilibrium (`75%` weight) with the historical **Base Rate** (`25%` weight), plus an AI adjustment of at most ±15 points. The panel shows the parts separately, for example `70.0% maths − 5.0 LLM = 65.0%`; the white line in the history is the maths alone.
+* **Base rate:** How often this kind of question ends in YES, with the AI's reason for it. Click **Edit** to set your own; it is locked once the outcome is known.
 * **Stakeholder Strategist vs. Base-Rate Skeptic:** Two opposing analytical voices—one explaining why power dynamics point one way, the other warning what could go wrong or where hype might mislead you.
 * **What Would Change This Forecast:** Concrete real-world events to watch for next.
 * **Evidence Audit Log:** Keeps a transparent trail of every article applied and how many points it shifted each stakeholder.
-* **Top-Right Engine Pill (`Ollama` / `API`):** Click anytime to choose which local **Ollama** model runs on your Mac, or optionally switch to a Cloud API.
+* **Top-Right Engine Pill (`Ollama` / `API`):** Click anytime to choose which local **Ollama** model runs on your Mac, or optionally switch to a Cloud API. The dot turns green only after the model has answered a real test call. Yellow means it hasn't; SignalGame never uses another one in its place.
 
 ---
 
 ## 5. Outcome Resolution & Brier Scoreboard
 
 * **Resolving a Scenario:** In the **Strategic Arena**, click **Resolve Outcome** (`Happened (YES)` or `Did Not Happen (NO)`) once the real-world answer is known—or anytime you want to test scoring (click **Reopen Scenario** to undo in 1 click).
+* **What gets scored:** Only LLM forecasts. A scenario resolved without one is listed as not scored.
 * **Reading Your Brier Score (`0.000 → 1.000`, Lower = Better):**
   * `0.000`: Perfect crystal ball.
   * `0.001 – 0.090`: **Sharp Hit**.

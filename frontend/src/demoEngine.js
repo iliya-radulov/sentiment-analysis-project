@@ -225,6 +225,8 @@ function buildForecastObject(id, scenario, actors, gt) {
     scenario_id: scenario.id,
     equilibrium_position: gt.equilibrium_position,
     probability: Math.round(anchored * 10000) / 10000,
+    model_probability: Math.round(anchored * 10000) / 10000,
+    llm_adjustment: 0,
     strategist_view: `After 6 rounds of spatial bargaining, coalition pressure pulls the equilibrium to ${gt.equilibrium_position.toFixed(1)}/100 (${dir} the ${scenario.threshold} threshold), anchored by ${leads}. ${gt.two_player_game?.regime_summary || ''}`,
     skeptic_view: `Base-rate anchoring (${Math.round(scenario.base_rate * 100)}%) and polarization (${gt.polarization_index.toFixed(2)}) caution against headline overreaction. ${gt.two_player_game?.cheap_talk_alert || 'Discount unverified cheap-talk bluffs until backed by costly commitments.'}`,
     synthesis: `Blending the game-theory equilibrium (${Math.round(gt.equilibrium_probability * 100)}%) with the ${Math.round(scenario.base_rate * 100)}% base rate yields a calibrated forecast of ${Math.round(anchored * 100)}%.`,
@@ -259,7 +261,7 @@ const state = {
       analysis: {
         id: 2,
         article_id: 2,
-        provider_used: 'ollama:qwen2.5:7b',
+        provider_used: 'seed-demo',
         detected_language: 'en',
         core_message: 'France and Germany submitted a formal joint non-paper (with preliminary Italian alignment) proposing a 12-month compliance sandbox and narrower audit scope for EU open-weights startups without reopening the AI Act.',
         headline_divergence_score: 12,
@@ -288,7 +290,7 @@ const state = {
       analysis: {
         id: 3,
         article_id: 3,
-        provider_used: 'ollama:qwen2.5:7b',
+        provider_used: 'seed-demo',
         detected_language: 'en',
         core_message: 'Two major US frontier labs filed formal EU consultation responses backing strict third-party audits on open-weights releases while requesting lighter self-attestation for their own API-gated models.',
         headline_divergence_score: 28,
@@ -317,7 +319,7 @@ const state = {
       analysis: {
         id: 1,
         article_id: 1,
-        provider_used: 'ollama:qwen2.5:7b',
+        provider_used: 'seed-demo',
         detected_language: 'en',
         core_message: 'The EU AI Office working draft keeps explicit exemptions for non-commercial and sub-10^25 FLOP open-weights models, requiring documentation only for systemic-risk models after member-state ratification.',
         headline_divergence_score: 89,
@@ -343,7 +345,7 @@ const state = {
       analysis: {
         id: 4,
         article_id: 4,
-        provider_used: 'ollama:qwen2.5:7b',
+        provider_used: 'seed-demo',
         detected_language: 'bg',
         core_message: 'China’s Ministry of Commerce enacted stricter export licensing controls on rare-earth permanent magnets critical for European and US electric vehicle traction motors.',
         headline_divergence_score: 14,
@@ -511,6 +513,7 @@ function getScenarioDetailObj(id) {
     scenario: { ...sc, actors: undefined, evidence_log: undefined, forecasts: undefined },
     actors: sc.actors,
     game_theory: gt,
+    model_probability: clamp(0.75 * gt.equilibrium_probability + 0.25 * sc.base_rate, 0.03, 0.97),
     evidence_log: sc.evidence_log,
     forecasts: sc.forecasts,
     brier_resolution: computeBrierForScenario(sc),
@@ -524,13 +527,15 @@ export const demoApi = {
     llm: {
       active_provider: 'demo',
       active_ready: true,
-      fallback_active: false,
+      problem: null,
       ollama: { reachable: false, base_url: 'http://127.0.0.1:11434', models: ['qwen2.5:7b (local mode)'], selected_model: 'browser-demo' },
       api: { base_url: 'https://api.openai.com/v1', model: 'gpt-4o-mini', configured: false },
     },
   }),
   getLLMSettings: async () => (await demoApi.getHealth()).llm,
   updateLLMSettings: async () => (await demoApi.getHealth()).llm,
+
+  testLLM: async () => (await demoApi.getHealth()).llm,
 
   listFeeds: async () => [...state.feeds],
   createFeed: async (payload) => {
@@ -585,6 +590,7 @@ export const demoApi = {
     return art;
   },
   reanalyzeArticle: async (id) => state.articles.find((a) => a.id === Number(id)),
+  analyzeWithRules: async (id) => state.articles.find((a) => a.id === Number(id)),
   deleteArticle: async (id) => {
     state.articles = state.articles.filter((a) => a.id !== Number(id));
     return { deleted: true };
@@ -668,6 +674,13 @@ export const demoApi = {
   deleteScenario: async (id) => {
     state.scenarios = state.scenarios.filter((s) => s.id !== Number(id));
     return { deleted: true };
+  },
+
+  updateBaseRate: async (scenarioId, payload) => {
+    const sc = state.scenarios.find((s) => s.id === Number(scenarioId));
+    sc.base_rate = payload.base_rate;
+    sc.base_rate_reason = payload.reason || 'Set by hand, no reason given.';
+    return getScenarioDetailObj(scenarioId);
   },
 
   addActor: async (scenarioId, payload) => {

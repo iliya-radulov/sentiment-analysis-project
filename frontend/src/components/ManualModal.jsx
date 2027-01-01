@@ -105,7 +105,7 @@ export default function ManualModal({ onClose }) {
             <div className="card-elevated">
               <strong style={{ color: 'var(--text-primary)' }}>3. Run the Game-Theory Arena</strong>
               <p style={{ margin: '6px 0 0' }}>
-                Click <strong>Spawn Scenario</strong> on any article to automatically build a brand-new strategic game
+                Click <strong>Spawn Scenario</strong> on any article to set a question and let the LLM rate the players several times, then build a strategic game from the medians
                 with real stakeholders, or click <strong>Apply →</strong> to feed new evidence into an existing scenario.
               </p>
             </div>
@@ -178,7 +178,7 @@ export default function ManualModal({ onClose }) {
             <div className="card-elevated">
               <strong style={{ color: 'var(--text-primary)' }}>The 4 Stakeholder Sliders (&ldquo;What-If&rdquo; Controls)</strong>
               <ul style={{ margin: '8px 0 0', paddingLeft: 18, display: 'grid', gap: 5 }}>
-                <li><strong>Position (0–100):</strong> What outcome this player currently wants.</li>
+                <li><strong>Wanted outcome (0–100):</strong> Which result this player wants, not how tough it is. To make a player tougher, move it towards its end and raise Salience.</li>
                 <li><strong>Leverage (%):</strong> How powerful they are (larger bubble = stronger pull).</li>
                 <li><strong>Salience (%):</strong> How much they care right now (brighter glow = resists giving in).</li>
                 <li><strong>Credibility (%):</strong> Track record of keeping promises vs. bluffing.</li>
@@ -200,7 +200,7 @@ export default function ManualModal({ onClose }) {
             <div className="card-elevated">
               <strong style={{ color: 'var(--text-primary)' }}>How the Probability % Is Calculated</strong>
               <p style={{ margin: '6px 0 0' }}>
-                Anchored to deterministic math (<strong>75%</strong> game-theory equilibrium + <strong>25%</strong> historical base rate) with bounded AI adjustment, so the model can never invent wild numbers out of thin air.
+                Anchored to deterministic math (<strong>75%</strong> game-theory equilibrium + <strong>25%</strong> historical base rate) plus an AI adjustment of at most ±15 points. The panel shows both parts separately. The maths is exact, but the players&rsquo; numbers and the base rate are AI judgments unless you set them yourself.
               </p>
             </div>
             <div className="card-elevated">

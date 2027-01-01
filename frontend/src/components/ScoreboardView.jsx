@@ -230,6 +230,7 @@ export default function ScoreboardView({
           </div>
           <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginTop: 4 }}>
             {scoreboard?.resolved_count || 0} resolved · {scoreboard?.active_count || 0} active open
+            {scoreboard?.unscored_count ? ` · ${scoreboard.unscored_count} without an LLM forecast (not scored)` : ''}
           </div>
         </div>
       </div>

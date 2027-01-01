@@ -27,6 +27,8 @@ const liveApi = {
   updateLLMSettings: (payload) =>
     request('/settings/llm', { method: 'PUT', body: JSON.stringify(payload) }),
 
+  testLLM: () => request('/settings/llm/test', { method: 'POST' }),
+
   listFeeds: () => request('/feeds'),
   getSourceScorecards: () => request('/sources/scorecard'),
   createFeed: (payload) =>
@@ -48,6 +50,8 @@ const liveApi = {
     request('/articles/ingest-paste', { method: 'POST', body: JSON.stringify(payload) }),
   reanalyzeArticle: (id) =>
     request(`/articles/${id}/analyze`, { method: 'POST' }),
+  analyzeWithRules: (id) =>
+    request(`/articles/${id}/analyze-rules`, { method: 'POST' }),
   deleteArticle: (id) => request(`/articles/${id}`, { method: 'DELETE' }),
 
   listClusters: () => request('/clusters'),
@@ -62,6 +66,17 @@ const liveApi = {
       method: 'POST',
     }),
 
+  proposeQuestion: (articleId) =>
+    request(`/articles/${articleId}/propose-question`, { method: 'POST' }),
+  listBatches: () => request('/batches'),
+  getBatch: (id) => request(`/batches/${id}`),
+  startBatch: (payload) =>
+    request('/batches', { method: 'POST', body: JSON.stringify(payload) }),
+  cancelBatch: (id) => request(`/batches/${id}/cancel`, { method: 'POST' }),
+  deleteBatch: (id) => request(`/batches/${id}`, { method: 'DELETE' }),
+  createScenarioFromBatch: (id) =>
+    request(`/batches/${id}/scenario`, { method: 'POST' }),
+
   listScenarios: () => request('/scenarios'),
   createScenario: (payload) =>
     request('/scenarios', { method: 'POST', body: JSON.stringify(payload) }),
@@ -69,6 +84,11 @@ const liveApi = {
     request(`/scenarios/from-article/${articleId}`, { method: 'POST' }),
   deleteScenario: (id) => request(`/scenarios/${id}`, { method: 'DELETE' }),
   getScenarioDetail: (id) => request(`/scenarios/${id}`),
+  updateBaseRate: (scenarioId, payload) =>
+    request(`/scenarios/${scenarioId}/base-rate`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
   addActor: (scenarioId, payload) =>
     request(`/scenarios/${scenarioId}/actors`, {
       method: 'POST',

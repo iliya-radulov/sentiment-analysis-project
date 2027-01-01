@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Set, Tuple
 
 import numpy as np
 
-from .llm_provider import generate_json
+from .llm_provider import generate_json, require_text, text_list
 
 
 STOPWORDS = {
@@ -427,27 +427,19 @@ def build_multi_source_clusters(
 def synthesize_cluster_with_llm(cluster_payload: Dict[str, Any]) -> Dict[str, Any]:
     """
     Runs local Ollama / optional Cloud API over a multi-source cluster to generate
-    a deep cross-outlet spin & omission comparison.
+    a deep cross-outlet spin & omission comparison. Raises LLMError when that fails.
     """
-    parsed, provider_used = generate_json(
-        CLUSTER_SYNTH_SYSTEM_PROMPT,
-        json.dumps(cluster_payload, ensure_ascii=False, indent=2),
-        timeout=90.0,
-    )
-    if parsed is None:
+    def validate(raw: Dict[str, Any]) -> Dict[str, Any]:
         return {
-            "updated": False,
-            "provider_used": provider_used,
+            "title": require_text(raw, "title")[:140],
+            "consensus_message": require_text(raw, "consensus_message")[:750],
+            "framing_comparison": text_list(raw, "framing_comparison", 5) or None,
         }
 
-    title = str(parsed.get("title", "")).strip()
-    consensus = str(parsed.get("consensus_message", "")).strip()
-    comparisons = [str(x).strip() for x in (parsed.get("framing_comparison") or []) if str(x).strip()][:5]
-
-    return {
-        "updated": True,
-        "title": title[:140] if title else None,
-        "consensus_message": consensus[:750] if consensus else None,
-        "framing_comparison": comparisons or None,
-        "provider_used": provider_used,
-    }
+    result, provider_used = generate_json(
+        CLUSTER_SYNTH_SYSTEM_PROMPT,
+        json.dumps(cluster_payload, ensure_ascii=False, indent=2),
+        purpose="cluster",
+        validate=validate,
+    )
+    return {**result, "provider_used": provider_used}

@@ -82,7 +82,9 @@ export default function ClusterCard({
     try {
       const detail = await api.createScenarioFromCluster(cluster.id);
       onNotify(
-        `Spawned scenario "${detail.scenario.title}" from ${cluster.independent_count} independent source(s)!`
+        detail.forecast_error
+          ? `Scenario created, but the forecast failed: ${detail.forecast_error}`
+          : `Spawned scenario "${detail.scenario.title}" from ${cluster.independent_count} independent source(s)!`
       );
       await onSpawnedScenario(detail.scenario.id);
     } catch (err) {
@@ -97,10 +99,12 @@ export default function ClusterCard({
     if (!sid) return;
     setApplyingBusy(true);
     try {
-      await api.applyClusterToScenario(sid, cluster.id);
+      const detail = await api.applyClusterToScenario(sid, cluster.id);
       setApplyingOpen(false);
       onNotify(
-        `Applied echo-filtered cluster (${cluster.effective_weight}× corroboration, ${cluster.echo_count} echo discounted)!`
+        detail.forecast_error
+          ? `Evidence saved, but the forecast failed: ${detail.forecast_error}`
+          : `Applied echo-filtered cluster (${cluster.effective_weight}× corroboration, ${cluster.echo_count} echo discounted)!`
       );
       await onAppliedToScenario(sid);
     } catch (err) {

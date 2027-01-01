@@ -4,7 +4,19 @@ import { Play, Pause, RotateCcw, Plus, Users, Swords, AlertTriangle, X, Trash2, 
 import { api } from '../api';
 import ForecastPanel from './ForecastPanel';
 
+// "0 — No sanctions" -> "No sanctions"
+const axisText = (label) => (label || '').replace(/^\s*(0|100)\s*[—–:-]\s*/, '');
+
 const ACTOR_COLORS = ['#38bdf8', '#818cf8', '#34d399', '#fbbf24', '#fb7185', '#c084fc'];
+
+function AxisEnds({ scenario }) {
+  return (
+    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, fontSize: 10, lineHeight: 1.3, color: 'var(--text-muted)', marginTop: 3 }}>
+      <span>0 = {axisText(scenario.axis_low_label)}</span>
+      <span style={{ textAlign: 'right' }}>100 = {axisText(scenario.axis_high_label)}</span>
+    </div>
+  );
+}
 
 export default function ArenaView({
   scenarios,
@@ -145,8 +157,10 @@ export default function ArenaView({
       });
       setShowResolveBar(false);
       setResolveNotes('');
-      const bs = updated.brier_resolution?.brier_score?.toFixed(3) || '—';
-      onNotify(`Scenario resolved (${outcome.toUpperCase()}) → Brier Score: ${bs}`);
+      const bs = updated.brier_resolution?.brier_score?.toFixed(3);
+      onNotify(
+        `Scenario resolved (${outcome.toUpperCase()}) → ${bs ? `Brier Score: ${bs}` : 'not scored: it had no LLM forecast'}`
+      );
       await onReloadDetail(detail.scenario.id);
       await onRefreshAll();
     } catch (err) {
@@ -391,6 +405,26 @@ export default function ArenaView({
         </div>
       )}
 
+      {scenario.status === 'resolved' && !detail.brier_resolution && (
+        <div
+          className="card"
+          style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 14 }}
+        >
+          <span style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
+            Resolved: {scenario.resolved_outcome >= 0.5 ? 'YES (Happened)' : 'NO (Did Not Happen)'}. Not scored,
+            because no LLM forecast was made before the outcome.
+          </span>
+          <button
+            className="btn btn-secondary"
+            style={{ padding: '6px 11px', fontSize: 12 }}
+            disabled={resolvingBusy}
+            onClick={handleReopenScenario}
+          >
+            <RotateCcw size={13} /> Reopen Scenario
+          </button>
+        </div>
+      )}
+
       {/* Main Split: Left = Spatial Bargaining + Actors + 2x2 Matrix, Right = Forecast Council */}
       <div className="arena-grid">
         <div style={{ display: 'grid', gap: 20 }}>
@@ -447,7 +481,7 @@ export default function ArenaView({
                 }}
               >
                 <span>
-                  <strong style={{ color: 'var(--text-primary)' }}>● Number</strong> = Player Stance (0–100)
+                  <strong style={{ color: 'var(--text-primary)' }}>● Number</strong> = Wanted Outcome (0–100)
                 </span>
                 <span>
                   <strong style={{ color: 'var(--text-primary)' }}>◯ Circle Size</strong> = Power (Leverage)
@@ -697,7 +731,7 @@ export default function ArenaView({
                           height: 0,
                           zIndex: 4,
                         }}
-                        title={`${ac.name}: Stance ${pos} | Power (Leverage) ${Math.round(ac.leverage * 100)}% | Intensity (Salience) ${Math.round(ac.salience * 100)}% | Credibility ${Math.round(ac.credibility * 100)}%`}
+                        title={`${ac.name}: Wanted outcome ${pos} | Power (Leverage) ${Math.round(ac.leverage * 100)}% | Intensity (Salience) ${Math.round(ac.salience * 100)}% | Credibility ${Math.round(ac.credibility * 100)}%`}
                       >
                         <div
                           className="mono"
@@ -887,6 +921,11 @@ export default function ArenaView({
               </button>
             </div>
 
+            <p style={{ margin: '0 0 14px', fontSize: 12, lineHeight: 1.5, color: 'var(--text-muted)' }}>
+              <strong>Wanted outcome</strong> is the result a player wants, not how tough it is. To make a player
+              tougher, move it towards the end it wants and raise Salience.
+            </p>
+
             <AnimatePresence>
               {showAddActor && (
                 <motion.form
@@ -920,8 +959,9 @@ export default function ArenaView({
                   </div>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 10 }}>
                     <div>
-                      <label className="label">Position: <span className="mono">{actorPos}</span></label>
+                      <label className="label">Wanted outcome: <span className="mono">{actorPos}</span></label>
                       <input type="range" min="0" max="100" value={actorPos} onChange={(e) => setActorPos(Number(e.target.value))} />
+                      <AxisEnds scenario={scenario} />
                     </div>
                     <div>
                       <label className="label">Leverage: <span className="mono">{Math.round(actorLev * 100)}%</span></label>
@@ -978,9 +1018,9 @@ export default function ArenaView({
                       {ac.notes}
                     </div>
                   )}
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 12, marginTop: 6 }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 12, marginTop: 6 }}>
                     {[
-                      { key: 'position', label: 'Position', min: 0, max: 100, step: 1, fmt: (v) => `${Math.round(v)}` },
+                      { key: 'position', label: 'Wanted outcome', min: 0, max: 100, step: 1, fmt: (v) => `${Math.round(v)}` },
                       { key: 'leverage', label: 'Leverage', min: 0.05, max: 1, step: 0.05, fmt: (v) => `${Math.round(v * 100)}%` },
                       { key: 'salience', label: 'Salience', min: 0.05, max: 1, step: 0.05, fmt: (v) => `${Math.round(v * 100)}%` },
                       { key: 'credibility', label: 'Credibility', min: 0.05, max: 1, step: 0.05, fmt: (v) => `${Math.round(v * 100)}%` },
@@ -988,7 +1028,7 @@ export default function ArenaView({
                       const draftKey = `${ac.id}:${ctrl.key}`;
                       const val = draftValues[draftKey] ?? ac[ctrl.key];
                       return (
-                        <div key={ctrl.key}>
+                        <div key={ctrl.key} style={ctrl.key === 'position' ? { gridColumn: '1 / -1' } : undefined}>
                           <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--text-secondary)', marginBottom: 3 }}>
                             <span>{ctrl.label}</span>
                             <span className="mono">{ctrl.fmt(val)}</span>
@@ -1005,6 +1045,7 @@ export default function ArenaView({
                             onMouseUp={(e) => handleActorSliderCommit(ac.id, ctrl.key, e.target.value)}
                             onTouchEnd={(e) => handleActorSliderCommit(ac.id, ctrl.key, e.target.value)}
                           />
+                          {ctrl.key === 'position' && <AxisEnds scenario={scenario} />}
                         </div>
                       );
                     })}
@@ -1019,6 +1060,7 @@ export default function ArenaView({
         <ForecastPanel
           detail={detail}
           onRunForecast={handleRunForecast}
+          onReload={() => onReloadDetail(scenario.id)}
           running={runningForecast}
           onNotify={onNotify}
         />

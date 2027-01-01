@@ -20,9 +20,10 @@ import {
   Award,
   Share2,
 } from 'lucide-react';
-import { api } from '../api';
+import { api, IS_DEMO_MODE } from '../api';
 import ClusterCard from './ClusterCard';
 import SourceScorecardView from './SourceScorecardView';
+import QuestionDialog from './QuestionDialog';
 import ReportExportModal from './ReportExportModal';
 
 function SignalBadge({ type }) {
@@ -47,6 +48,12 @@ function SignalBadge({ type }) {
   );
 }
 
+function fetchSummary(res, prefix) {
+  const analyzed = res.analyzed_articles ?? res.new_articles;
+  const problem = res.errors?.length ? ` ${res.errors[0]}` : '';
+  return `${prefix} → ${res.new_articles} new article(s), ${analyzed} de-spun.${problem}`;
+}
+
 export default function ReaderView({
   feeds,
   articles,
@@ -58,6 +65,7 @@ export default function ReaderView({
   onRefreshAll,
   onAppliedToScenario,
   onSpawnedScenario,
+  onRunsStarted,
   onNotify,
 }) {
   const [ingestTab, setIngestTab] = useState('paste'); // paste | url | rss
@@ -81,6 +89,7 @@ export default function ReaderView({
 
   const [busy, setBusy] = useState(false);
   const [spawningId, setSpawningId] = useState(null);
+  const [questionArticle, setQuestionArticle] = useState(null);
   const [expandedId, setExpandedId] = useState(null);
   const [shareDraftModal, setShareDraftModal] = useState(null);
   const [applyTarget, setApplyTarget] = useState(null); // article currently opening quick-apply box
@@ -93,7 +102,7 @@ export default function ReaderView({
     if (!pasteTitle.trim() || pasteText.trim().length < 20) return;
     setBusy(true);
     try {
-      await api.ingestPaste({
+      const added = await api.ingestPaste({
         title: pasteTitle,
         text: pasteText,
         source_name: pasteSource,
@@ -101,7 +110,7 @@ export default function ReaderView({
       });
       setPasteTitle('');
       setPasteText('');
-      onNotify('Post de-spun and added to feed.');
+      onNotify(added.analysis ? 'Post de-spun and added to feed.' : `Post saved, but not analyzed: ${added.analysis_error}`);
       await onRefreshAll();
     } catch (err) {
       onNotify(`Error: ${err.message}`);
@@ -115,14 +124,14 @@ export default function ReaderView({
     if (!urlInput.trim()) return;
     setBusy(true);
     try {
-      await api.ingestUrl({
+      const added = await api.ingestUrl({
         url: urlInput.trim(),
         source_name: urlSource.trim() || undefined,
         auto_analyze: true,
       });
       setUrlInput('');
       setUrlSource('');
-      onNotify('Full article extracted & de-spun.');
+      onNotify(added.analysis_error ? `Article saved, but not analyzed: ${added.analysis_error}` : 'Full article extracted & de-spun.');
       await onRefreshAll();
     } catch (err) {
       onNotify(`Error: ${err.message}`);
@@ -156,7 +165,7 @@ export default function ReaderView({
     setBusy(true);
     try {
       const res = await api.fetchSingleFeed(feed.id, 3);
-      onNotify(`Fetched "${feed.name}" → ${res.new_articles} new article(s) de-spun.`);
+      onNotify(fetchSummary(res, `Fetched "${feed.name}"`));
       await onRefreshAll();
     } catch (err) {
       onNotify(`Error: ${err.message}`);
@@ -169,7 +178,7 @@ export default function ReaderView({
     setBusy(true);
     try {
       const res = await api.fetchAllFeeds(2);
-      onNotify(`Fetched ${res.fetched_feeds} feeds → ${res.new_articles} new full-text articles de-spun.`);
+      onNotify(fetchSummary(res, `Fetched ${res.fetched_feeds} feeds`));
       await onRefreshAll();
     } catch (err) {
       onNotify(`Error: ${err.message}`);
@@ -191,11 +200,32 @@ export default function ReaderView({
     }
   };
 
+  const handleAnalyzeWithRules = async (articleId) => {
+    setBusy(true);
+    try {
+      await api.analyzeWithRules(articleId);
+      onNotify('Rule-based reading added. It is not used in forecasts.');
+      await onRefreshAll();
+    } catch (err) {
+      onNotify(`Error: ${err.message}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleSpawnScenario = async (article) => {
+    if (!IS_DEMO_MODE) {
+      setQuestionArticle(article);
+      return;
+    }
     setSpawningId(article.id);
     try {
       const detail = await api.createScenarioFromArticle(article.id);
-      onNotify(`Spawned new scenario "${detail.scenario.title}" with ${detail.actors.length} stakeholders!`);
+      onNotify(
+        detail.forecast_error
+          ? `Scenario created, but the forecast failed: ${detail.forecast_error}`
+          : `Spawned new scenario "${detail.scenario.title}" with ${detail.actors.length} stakeholders!`
+      );
       await onSpawnedScenario(detail.scenario.id);
     } catch (err) {
       onNotify(`Error: ${err.message}`);
@@ -225,11 +255,15 @@ export default function ReaderView({
         payload.position_delta = Number(manualDelta);
         payload.salience_delta = 0.04;
       }
-      await api.applyArticleToScenario(sid, payload);
+      const detail = await api.applyArticleToScenario(sid, payload);
       setApplyTarget(null);
       setSelectedActorName('');
       setManualDelta(0);
-      onNotify('Evidence applied to scenario! Game-theory equilibrium updated.');
+      onNotify(
+        detail.forecast_error
+          ? `Evidence saved, but the forecast failed: ${detail.forecast_error}`
+          : 'Evidence applied to scenario! Game-theory equilibrium updated.'
+      );
       await onAppliedToScenario(sid);
     } catch (err) {
       onNotify(`Note: ${err.message}`);
@@ -637,7 +671,7 @@ export default function ReaderView({
                     >
                       {art.source_name}
                     </span>
-                    {srcTrust && (
+                    {srcTrust?.analyzed_count > 0 && (
                       <button
                         type="button"
                         onClick={() => setFeedViewMode('sources')}
@@ -659,9 +693,14 @@ export default function ReaderView({
                       </span>
                     )}
                     {an && <SignalBadge type={an.signal_type} />}
-                    {an && (
+                    {an && !an.rule_based && (
                       <span className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>
                         {an.provider_used}
+                      </span>
+                    )}
+                    {an?.rule_based && (
+                      <span className="badge badge-mixed" title="Made by fixed text rules, not by an LLM">
+                        Rule-based · not used in forecasts
                       </span>
                     )}
                   </div>
@@ -674,14 +713,25 @@ export default function ReaderView({
                       disabled={busy || spawningId !== null}
                       title="Re-run De-Spin NLP with current LLM"
                     >
-                      <RefreshCw size={13} /> Re-analyze
+                      <RefreshCw size={13} /> {an && !an.rule_based ? 'Re-analyze' : 'Analyze with LLM'}
                     </button>
+                    {!an && (
+                      <button
+                        className="btn btn-ghost"
+                        style={{ fontSize: 12 }}
+                        onClick={() => handleAnalyzeWithRules(art.id)}
+                        disabled={busy || spawningId !== null}
+                        title="Quick reading aid made by fixed text rules. Never used in forecasts."
+                      >
+                        Rule-based reading
+                      </button>
+                    )}
                     <button
                       className="btn btn-primary"
                       style={{ fontSize: 12, padding: '6px 11px' }}
                       onClick={() => handleSpawnScenario(art)}
                       disabled={busy || spawningId !== null}
-                      title="Generate a brand-new Game-Theory Scenario & Stakeholders directly from this article"
+                      title="Set a question, then let the LLM rate the players several times"
                     >
                       <Wand2 size={13} />
                       {spawningId === art.id ? 'Generating Arena...' : 'Spawn Scenario'}
@@ -695,6 +745,8 @@ export default function ReaderView({
                         setSelectedActorName('');
                         setManualDelta(0);
                       }}
+                      disabled={!an || an.rule_based}
+                      title={!an || an.rule_based ? 'Needs an LLM analysis first' : undefined}
                     >
                       Apply <ArrowRight size={13} />
                     </button>
@@ -702,6 +754,7 @@ export default function ReaderView({
                       className="btn btn-ghost"
                       style={{ fontSize: 12 }}
                       onClick={() => setShareDraftModal(buildArticleShareDrafts(art))}
+                      disabled={!an || an.rule_based}
                       title="Export De-Spin analysis as a LinkedIn post"
                     >
                       <Share2 size={13} /> Post
@@ -717,16 +770,22 @@ export default function ReaderView({
                   </div>
                 </div>
 
+                {art.analysis_error && (
+                  <div style={{ marginBottom: 12, fontSize: 12.5, color: 'var(--rose)' }}>
+                    LLM analysis failed: {art.analysis_error}
+                  </div>
+                )}
+
                 {/* Extracted Core Message (De-Spun Primary Content) */}
                 <div
                   className="card-elevated"
                   style={{
-                    borderLeft: `3px solid ${spinColor}`,
+                    borderLeft: `3px solid ${an ? spinColor : 'var(--border)'}`,
                     marginBottom: 12,
                   }}
                 >
                   <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.06em', color: 'var(--accent)', textTransform: 'uppercase', marginBottom: 6 }}>
-                    De-Spun Core Message (from full body)
+                    {an ? (an.rule_based ? 'Rule-Based Excerpt' : 'De-Spun Core Message (from full body)') : 'Original Text (not analyzed)'}
                   </div>
                   <p style={{ margin: 0, fontSize: 14.5, lineHeight: 1.55, color: 'var(--text-primary)', fontWeight: 500 }}>
                     {an ? an.core_message : art.raw_text.slice(0, 260)}
@@ -756,6 +815,7 @@ export default function ReaderView({
                     )}
                   </div>
 
+                  {an && (
                   <div style={{ minWidth: 185 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, marginBottom: 5 }}>
                       <span style={{ color: 'var(--text-muted)' }}>Headline Spin ({spinWord})</span>
@@ -777,6 +837,7 @@ export default function ReaderView({
                       <span>100 Clickbait</span>
                     </div>
                   </div>
+                  )}
                 </div>
 
                 {/* Apply to Scenario Drawer */}
@@ -865,6 +926,7 @@ export default function ReaderView({
                 </AnimatePresence>
 
                 {/* Expandable Deep Evidence Breakdown */}
+                {an && (
                 <button
                   className="btn btn-ghost"
                   style={{ fontSize: 12, padding: '4px 6px' }}
@@ -873,6 +935,7 @@ export default function ReaderView({
                   {isExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
                   {isExpanded ? 'Hide Hard Facts, Cheap Talk & Raw Body' : 'Inspect Hard Facts, Cheap Talk & Extracted Actors'}
                 </button>
+                )}
 
                 <AnimatePresence>
                   {isExpanded && an && (
@@ -938,6 +1001,19 @@ export default function ReaderView({
         </AnimatePresence>
         )}
       </div>
+      <AnimatePresence>
+        {questionArticle && (
+          <QuestionDialog
+            article={questionArticle}
+            onClose={() => setQuestionArticle(null)}
+            onStarted={(id) => {
+              setQuestionArticle(null);
+              onRunsStarted(id);
+            }}
+            onNotify={onNotify}
+          />
+        )}
+      </AnimatePresence>
       <AnimatePresence>
         {shareDraftModal && (
           <ReportExportModal

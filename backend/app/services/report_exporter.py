@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from typing import Any, Dict, List
 
-from .llm_provider import generate_json
+from .llm_provider import generate_json, require_text
 
 
 LINKEDIN_POLISH_SYSTEM_PROMPT = """You write sharp, credible, data-driven LinkedIn posts for an analyst sharing results from a custom NLP + Game-Theory forecasting tool (SignalGame).
@@ -41,8 +41,8 @@ def build_scenario_reports(detail: Dict[str, Any], polish_with_llm: bool = False
     forecasts: List[Dict[str, Any]] = detail.get("forecasts") or []
     evidence: List[Dict[str, Any]] = detail.get("evidence_log") or []
 
-    latest_fc = forecasts[0] if forecasts else {}
-    prob_pct = round(float(latest_fc.get("probability", gt.get("equilibrium_probability", 0.5))) * 100)
+    latest_fc = next(f for f in forecasts if f["scored"])  # the endpoint checks that one exists
+    prob_pct = round(float(latest_fc["probability"]) * 100)
     eq_pos = float(gt.get("equilibrium_position", 50.0))
     threshold = float(scenario.get("threshold", 58.0))
     stability_pct = round(float(gt.get("stability_score", 0.5)) * 100)
@@ -176,14 +176,12 @@ def build_scenario_reports(detail: Dict[str, Any], polish_with_llm: bool = False
             "recent_evidence": recent_ev,
             "watch_trigger": top_trigger,
         }
-        parsed, llm_label = generate_json(
+        default_linkedin, provider_used = generate_json(
             LINKEDIN_POLISH_SYSTEM_PROMPT,
             json.dumps(prompt_data, ensure_ascii=False, indent=2),
-            timeout=90.0,
+            purpose="report",
+            validate=lambda raw: require_text(raw, "linkedin_post"),
         )
-        if parsed and parsed.get("linkedin_post"):
-            default_linkedin = str(parsed["linkedin_post"]).strip()
-            provider_used = llm_label
 
     return {
         "linkedin_post": default_linkedin,

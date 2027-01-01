@@ -49,6 +49,7 @@ class DeSpinAnalysisOut(BaseModel):
     id: int
     article_id: int
     provider_used: str
+    rule_based: bool = False
     detected_language: str = "en"
     core_message: str
     headline_divergence_score: int = Field(..., ge=0, le=100)
@@ -72,6 +73,7 @@ class ArticleOut(BaseModel):
     ingested_at: str
     source_type: str
     analysis: Optional[DeSpinAnalysisOut] = None
+    analysis_error: Optional[str] = None
 
 
 class ActorCreate(BaseModel):
@@ -132,11 +134,14 @@ class ForecastOut(BaseModel):
     scenario_id: int
     equilibrium_position: float
     probability: float
+    model_probability: Optional[float] = None  # None: made before v2 stored it
+    llm_adjustment: Optional[float] = None
     strategist_view: str
     skeptic_view: str
     synthesis: str
     invalidation_triggers: List[str] = Field(default_factory=list)
     provider_used: str
+    scored: bool = True
     created_at: str
 
 
@@ -155,6 +160,21 @@ class ScenarioSummaryOut(BaseModel):
     latest_probability: Optional[float] = None
     latest_equilibrium: Optional[float] = None
     updated_at: str
+
+
+class BatchCreate(BaseModel):
+    article_id: int
+    title: str = Field(..., min_length=3, max_length=150)
+    question: str = Field(..., min_length=5, max_length=290)
+    axis_low_label: str = Field(..., min_length=1, max_length=120)
+    axis_high_label: str = Field(..., min_length=1, max_length=120)
+    threshold: float = Field(50.0, ge=5.0, le=95.0)
+    runs: int = Field(10, ge=1, le=30)
+
+
+class BaseRateUpdate(BaseModel):
+    base_rate: float = Field(..., ge=0.01, le=0.99)
+    reason: str = Field("", max_length=500)
 
 
 class ResolveScenarioRequest(BaseModel):

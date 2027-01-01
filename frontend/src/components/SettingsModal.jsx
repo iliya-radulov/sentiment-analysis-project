@@ -33,7 +33,8 @@ export default function SettingsModal({ status, onClose, onSaved }) {
         api_key: apiKey.trim() || undefined,
       });
       onSaved(updated);
-      onClose();
+      if (updated.problem) setError(updated.problem_detail || updated.problem);
+      else onClose();
     } catch (err) {
       setError(err.message);
     } finally {
@@ -124,7 +125,7 @@ export default function SettingsModal({ status, onClose, onSaved }) {
                   </span>
                 ) : (
                   <span className="badge badge-mixed">
-                    <AlertTriangle size={12} /> Offline (Heuristic Fallback Active)
+                    <AlertTriangle size={12} /> Offline
                   </span>
                 )}
               </div>
@@ -166,6 +167,11 @@ export default function SettingsModal({ status, onClose, onSaved }) {
                   onChange={(e) => setOllamaModel(e.target.value)}
                   placeholder="qwen2.5:7b"
                 />
+                {status?.ollama?.reachable && !installedModels.includes(ollamaModel) && !installedModels.includes(`${ollamaModel}:latest`) && (
+                  <div style={{ marginTop: 6, fontSize: 11.5, color: 'var(--amber)' }}>
+                    Not installed in Ollama. Pick one below; no other model is used in its place.
+                  </div>
+                )}
                 {installedModels.length > 0 && (
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
                     {installedModels.map((m) => (
@@ -230,7 +236,7 @@ export default function SettingsModal({ status, onClose, onSaved }) {
             </button>
             <button type="submit" className="btn btn-primary" disabled={saving}>
               {saving && <RefreshCw size={14} className="spin" />}
-              Save & Test Connection
+              {saving ? 'Testing with a real call...' : 'Save & Test Connection'}
             </button>
           </div>
         </form>

@@ -4,6 +4,8 @@ import json
 import sqlite3
 from typing import Any, Dict, List
 
+from .provenance import sql_not_rule_based
+
 
 def _clamp(val: float, lo: float, hi: float) -> float:
     return max(lo, min(hi, float(val)))
@@ -26,7 +28,7 @@ def compute_source_scorecards(conn: sqlite3.Connection) -> List[Dict[str, Any]]:
         feeds_by_name[d["name"].strip().lower()] = d
 
     rows = conn.execute(
-        """
+        f"""
         SELECT
             a.id AS article_id,
             a.feed_id,
@@ -38,7 +40,7 @@ def compute_source_scorecards(conn: sqlite3.Connection) -> List[Dict[str, Any]]:
             an.primary_evidence_json,
             cm.role AS cluster_role
         FROM articles a
-        LEFT JOIN analyses an ON an.article_id = a.id
+        LEFT JOIN analyses an ON an.article_id = a.id AND {sql_not_rule_based('an.provider_used')}
         LEFT JOIN cluster_members cm ON cm.article_id = a.id
         ORDER BY a.id DESC
         """

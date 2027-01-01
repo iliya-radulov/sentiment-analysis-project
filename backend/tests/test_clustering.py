@@ -1,5 +1,3 @@
-from fastapi.testclient import TestClient
-
 from app.services.clustering import build_multi_source_clusters
 
 
@@ -113,48 +111,39 @@ def test_pure_echo_chamber_gets_zero_extra_weight():
     assert clusters[0]["effective_weight"] == 1.0  # 2 echoes add 0.0x extra weight
 
 
-def test_cluster_api_endpoints_end_to_end(tmp_path, monkeypatch):
-    db_file = tmp_path / "test_clusters_api.db"
-    monkeypatch.setenv("SIGNAL_GAME_DB", str(db_file))
+def test_cluster_api_endpoints_end_to_end(client):
+    # Demo seed has 3 EU AI articles (2 costly actions + 1 viral LinkedIn hot take) -> auto-clustered on startup!
+    c_resp = client.get("/api/clusters")
+    assert c_resp.status_code == 200
+    cdata = c_resp.json()
+    assert len(cdata["clusters"]) >= 1
 
-    from app.config import runtime_llm_config
-    monkeypatch.setattr(runtime_llm_config, "ollama_base_url", "http://127.0.0.1:1")
+    cl = cdata["clusters"][0]
+    assert cl["article_count"] >= 2
+    cid = cl["id"]
 
-    from app.main import app
+    # Apply echo-filtered cluster to existing scenario
+    scenarios = client.get("/api/scenarios").json()
+    sid = scenarios[0]["id"]
+    apply_resp = client.post(f"/api/scenarios/{sid}/apply-cluster/{cid}")
+    assert apply_resp.status_code == 200
+    updated_detail = apply_resp.json()
+    assert "echo filtered" in updated_detail["evidence_log"][0]["quote_or_reason"]
 
-    with TestClient(app) as client:
-        # Demo seed has 3 EU AI articles (2 costly actions + 1 viral LinkedIn hot take) -> auto-clustered on startup!
-        c_resp = client.get("/api/clusters")
-        assert c_resp.status_code == 200
-        cdata = c_resp.json()
-        assert len(cdata["clusters"]) >= 1
+    # Spawn brand-new scenario from the multi-source cluster
+    spawn_resp = client.post(f"/api/scenarios/from-cluster/{cid}")
+    assert spawn_resp.status_code == 200
+    spawned = spawn_resp.json()
+    assert spawned["scenario"]["id"] != sid
+    assert len(spawned["actors"]) >= 2
 
-        cl = cdata["clusters"][0]
-        assert cl["article_count"] >= 2
-        cid = cl["id"]
-
-        # Apply echo-filtered cluster to existing scenario
-        scenarios = client.get("/api/scenarios").json()
-        sid = scenarios[0]["id"]
-        apply_resp = client.post(f"/api/scenarios/{sid}/apply-cluster/{cid}")
-        assert apply_resp.status_code == 200
-        updated_detail = apply_resp.json()
-        assert "echo filtered" in updated_detail["evidence_log"][0]["quote_or_reason"]
-
-        # Spawn brand-new scenario from the multi-source cluster
-        spawn_resp = client.post(f"/api/scenarios/from-cluster/{cid}")
-        assert spawn_resp.status_code == 200
-        spawned = spawn_resp.json()
-        assert spawned["scenario"]["id"] != sid
-        assert len(spawned["actors"]) >= 2
-
-        # Verify Source Credibility Scorecard ranks grounded primary newsletter well above viral hot-take post
-        sc_resp = client.get("/api/sources/scorecard")
-        assert sc_resp.status_code == 200
-        cards = {c["source_name"]: c for c in sc_resp.json()}
-        assert "Brussels Tech Dispatch (Independent Newsletter)" in cards
-        assert "LinkedIn Viral Post (AI Policy Pundit)" in cards
-        assert (
-            cards["Brussels Tech Dispatch (Independent Newsletter)"]["credibility_pct"]
-            > cards["LinkedIn Viral Post (AI Policy Pundit)"]["credibility_pct"] + 25
-        )
+    # Verify Source Credibility Scorecard ranks grounded primary newsletter well above viral hot-take post
+    sc_resp = client.get("/api/sources/scorecard")
+    assert sc_resp.status_code == 200
+    cards = {c["source_name"]: c for c in sc_resp.json()}
+    assert "Brussels Tech Dispatch (Independent Newsletter)" in cards
+    assert "LinkedIn Viral Post (AI Policy Pundit)" in cards
+    assert (
+        cards["Brussels Tech Dispatch (Independent Newsletter)"]["credibility_pct"]
+        > cards["LinkedIn Viral Post (AI Policy Pundit)"]["credibility_pct"] + 25
+    )

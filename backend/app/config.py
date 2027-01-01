@@ -19,6 +19,8 @@ class Settings(BaseSettings):
     llm_provider: str = "ollama"  # "ollama" | "openai_compat"
     ollama_base_url: str = "http://127.0.0.1:11434"
     ollama_model: str = "qwen2.5:7b"
+    # Tokens per call, prompt plus answer. Ollama's own default is often 4096, too small for a full article.
+    ollama_num_ctx: int = 16384
 
     api_base_url: str = "https://api.openai.com/v1"
     api_key: str = ""

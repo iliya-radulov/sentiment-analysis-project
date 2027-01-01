@@ -4,9 +4,11 @@ import json
 from contextlib import asynccontextmanager
 from typing import Any, Dict, List, Optional
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
+from .batches import load_batch, mark_interrupted, router as batches_router
 from .config import runtime_llm_config
 from .database import get_conn, init_db, utc_now_iso
 from .models import (
@@ -15,6 +17,7 @@ from .models import (
     ActorUpdate,
     ApplyArticleToScenarioRequest,
     ArticleOut,
+    BaseRateUpdate,
     ClusterMemberOut,
     ClusterOut,
     DeSpinAnalysisOut,
@@ -32,17 +35,18 @@ from .models import (
 )
 from .services.brier_scoring import compute_global_scoreboard, compute_scenario_brier
 from .services.clustering import build_multi_source_clusters, synthesize_cluster_with_llm
-from .services.despin_analyzer import analyze_article_despin
-from .services.forecaster import generate_scenario_forecast
+from .services.despin_analyzer import analyze_article_despin, analyze_article_with_rules
+from .services.forecaster import generate_scenario_forecast, model_probability
 from .services.game_theory import run_spatial_bargaining
-from .services.llm_provider import get_provider_status
+from .services.llm_provider import SETUP_ERROR_CODES, LLMError, get_provider_status, test_connection
+from .services.provenance import RULE_BASED, is_rule_based, sql_not_rule_based
 from .services.rss_ingestor import (
     discover_rss_feed_url,
     extract_full_text_from_url,
     fetch_rss_entries,
     infer_source_name,
 )
-from .services.scenario_generator import generate_scenario_from_article
+from .services.scenario_generator import generate_scenario
 from .services.source_scoring import compute_source_scorecards
 from .services.report_exporter import build_scenario_reports
 
@@ -54,6 +58,7 @@ def _row_to_analysis(row) -> Optional[DeSpinAnalysisOut]:
         id=row["analysis_id"],
         article_id=row["id"],
         provider_used=row["provider_used"],
+        rule_based=is_rule_based(row["provider_used"]),
         detected_language=row["detected_language"] or "en",
         core_message=row["core_message"],
         headline_divergence_score=row["headline_divergence_score"],
@@ -103,6 +108,7 @@ def _fetch_article_with_analysis(conn, article_id: int) -> Optional[ArticleOut]:
         ingested_at=row["ingested_at"],
         source_type=row["source_type"],
         analysis=_row_to_analysis(row),
+        analysis_error=row["analysis_error"],
     )
 
 
@@ -142,16 +148,84 @@ def _save_analysis(conn, article_id: int, result: Dict[str, Any]) -> None:
             now,
         ),
     )
+    conn.execute("UPDATE articles SET analysis_error = NULL WHERE id = ?", (article_id,))
+
+
+def _analyze_and_store(article_id: int) -> None:
+    """
+    De-spin one stored article with the LLM. On failure the article keeps whatever
+    analysis it had, records the reason, and LLMError goes to the caller.
+    """
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM articles WHERE id = ?", (article_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Article not found")
+        known_actors = _get_all_known_actor_names(conn)
+
+    # No connection is open here: the call can take a minute and logs itself.
+    try:
+        result = analyze_article_despin(
+            row["original_title"],
+            row["raw_text"],
+            source_name=row["source_name"],
+            known_actors=known_actors,
+        )
+    except LLMError as exc:
+        with get_conn() as conn:
+            conn.execute("UPDATE articles SET analysis_error = ? WHERE id = ?", (exc.message, article_id))
+        raise
+
+    with get_conn() as conn:
+        _save_analysis(conn, article_id, result)
+
+
+def _store_and_try_analysis(article_id: int, auto_analyze: bool) -> ArticleOut:
+    """For new articles: the text is kept even when the LLM fails; `analysis_error` says why."""
+    if auto_analyze:
+        try:
+            _analyze_and_store(article_id)
+        except LLMError:
+            pass  # recorded on the article
+        else:
+            with get_conn() as conn:
+                _rebuild_clusters_in_db(conn)
+    with get_conn() as conn:
+        article = _fetch_article_with_analysis(conn, article_id)
+    assert article is not None
+    return article
+
+
+def _llm_analyzed_article(article_id: int) -> ArticleOut:
+    """The article with an LLM analysis, making one first if it has none or only a rule-based one."""
+    with get_conn() as conn:
+        article = _fetch_article_with_analysis(conn, article_id)
+    if not article:
+        raise HTTPException(status_code=404, detail="Article not found")
+    if article.analysis is None or article.analysis.rule_based:
+        _analyze_and_store(article_id)
+        with get_conn() as conn:
+            article = _fetch_article_with_analysis(conn, article_id)
+    assert article is not None and article.analysis is not None
+    return article
 
 
 def _get_all_known_actor_names(conn) -> List[str]:
-    rows = conn.execute("SELECT DISTINCT name FROM actors ORDER BY name").fetchall()
+    # Actors invented by v1's rules must not be suggested to the LLM as real stakeholders
+    rows = conn.execute(
+        """
+        SELECT DISTINCT ac.name FROM actors ac
+        JOIN scenarios s ON s.id = ac.scenario_id
+        WHERE s.generated_by <> ?
+        ORDER BY ac.name
+        """,
+        (RULE_BASED,),
+    ).fetchall()
     return [r["name"] for r in rows]
 
 
 def _rebuild_clusters_in_db(conn, threshold: float = 0.13) -> List[ClusterOut]:
     rows = conn.execute(
-        """
+        f"""
         SELECT
             a.id AS article_id,
             a.source_name,
@@ -168,6 +242,7 @@ def _rebuild_clusters_in_db(conn, threshold: float = 0.13) -> List[ClusterOut]:
             an.extracted_actors_json
         FROM articles a
         JOIN analyses an ON an.article_id = a.id
+        WHERE {sql_not_rule_based('an.provider_used')}
         ORDER BY a.id ASC
         """
     ).fetchall()
@@ -310,50 +385,122 @@ def _fetch_clusters_from_db(conn) -> List[ClusterOut]:
     return out
 
 
-def _ensure_initial_forecast(conn, scenario_id: int) -> None:
-    existing = conn.execute(
-        "SELECT COUNT(*) FROM forecasts WHERE scenario_id = ?", (scenario_id,)
-    ).fetchone()[0]
-    if existing > 0:
-        return
-    scenario = dict(conn.execute("SELECT * FROM scenarios WHERE id = ?", (scenario_id,)).fetchone())
-    actors = [dict(r) for r in conn.execute("SELECT * FROM actors WHERE scenario_id = ?", (scenario_id,)).fetchall()]
-    evidence = [
-        dict(r)
-        for r in conn.execute(
-            "SELECT * FROM evidence_log WHERE scenario_id = ? ORDER BY id DESC LIMIT 6",
-            (scenario_id,),
-        ).fetchall()
-    ]
-    game = run_spatial_bargaining(actors, threshold=scenario["threshold"])
-    fc = generate_scenario_forecast(scenario, actors, game, evidence)
-    conn.execute(
+def _insert_scenario(conn, generated: Dict[str, Any]) -> int:
+    """Store a generated scenario with its players and return its id."""
+    now = utc_now_iso()
+    sid = conn.execute(
         """
-        INSERT INTO forecasts (
-            scenario_id, equilibrium_position, probability, strategist_view, skeptic_view,
-            synthesis, invalidation_triggers_json, provider_used, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO scenarios (
+            title, question, axis_low_label, axis_high_label, threshold, base_rate, status,
+            generated_by, base_rate_reason, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?)
         """,
         (
-            scenario_id,
-            fc["equilibrium_position"],
-            fc["probability"],
-            fc["strategist_view"],
-            fc["skeptic_view"],
-            fc["synthesis"],
-            json.dumps(fc["invalidation_triggers"]),
-            fc["provider_used"],
-            utc_now_iso(),
+            generated["title"],
+            generated["question"],
+            generated["axis_low_label"],
+            generated["axis_high_label"],
+            generated["threshold"],
+            generated["base_rate"],
+            generated["provider_used"],
+            generated["base_rate_reason"],
+            now,
+            now,
         ),
-    )
+    ).lastrowid
+    for ac in generated["actors"]:
+        conn.execute(
+            """
+            INSERT INTO actors (scenario_id, name, role, position, leverage, salience, credibility, notes)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                sid,
+                ac["name"],
+                ac["role"],
+                ac["position"],
+                ac["leverage"],
+                ac["salience"],
+                ac["credibility"],
+                ac["notes"],
+            ),
+        )
+    return sid
+
+
+def _run_forecast(scenario_id: int) -> None:
+    """Make and store one council forecast. Raises LLMError when the LLM fails; nothing is stored then."""
+    with get_conn() as conn:
+        srow = conn.execute("SELECT * FROM scenarios WHERE id = ?", (scenario_id,)).fetchone()
+        if not srow:
+            raise HTTPException(status_code=404, detail="Scenario not found")
+        scenario = dict(srow)
+        actors = [
+            dict(r)
+            for r in conn.execute("SELECT * FROM actors WHERE scenario_id = ?", (scenario_id,)).fetchall()
+        ]
+        evidence = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM evidence_log WHERE scenario_id = ? ORDER BY id DESC LIMIT 6",
+                (scenario_id,),
+            ).fetchall()
+        ]
+    if scenario["generated_by"] == RULE_BASED:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "This v1 scenario's actors were invented by fixed rules after an LLM call failed, "
+                "so it can't be forecast. Spawn a new scenario from its article instead."
+            ),
+        )
+
+    game = run_spatial_bargaining(actors, threshold=scenario["threshold"])
+    fc = generate_scenario_forecast(scenario, actors, game, evidence)
+    with get_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO forecasts (
+                scenario_id, equilibrium_position, probability, strategist_view, skeptic_view,
+                synthesis, invalidation_triggers_json, provider_used, created_at,
+                model_probability, llm_adjustment
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                scenario_id,
+                fc["equilibrium_position"],
+                fc["probability"],
+                fc["strategist_view"],
+                fc["skeptic_view"],
+                fc["synthesis"],
+                json.dumps(fc["invalidation_triggers"]),
+                fc["provider_used"],
+                utc_now_iso(),
+                fc["model_probability"],
+                fc["llm_adjustment"],
+            ),
+        )
+
+
+def _detail_after_forecast(scenario_id: int) -> Dict[str, Any]:
+    """After new evidence or a new scenario, which stay saved even if the forecast itself fails."""
+    error = None
+    try:
+        _run_forecast(scenario_id)
+    except LLMError as exc:
+        error = exc.message
+    except HTTPException as exc:
+        if exc.status_code != 409:
+            raise
+        error = exc.detail
+    return {**get_scenario_detail(scenario_id), "forecast_error": error}
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     init_db(seed_demo=True)
     with get_conn() as conn:
-        for row in conn.execute("SELECT id FROM scenarios").fetchall():
-            _ensure_initial_forecast(conn, row["id"])
+        mark_interrupted(conn)
         cluster_count = conn.execute("SELECT COUNT(*) FROM clusters").fetchone()[0]
         if cluster_count == 0:
             _rebuild_clusters_in_db(conn)
@@ -363,7 +510,7 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(
     title="SignalGame API",
     description="Local-first De-Spin RSS Reader & Game-Theory Forecasting Engine",
-    version="0.1.0",
+    version="2.0.0",
     lifespan=lifespan,
 )
 
@@ -376,9 +523,34 @@ app.add_middleware(
 )
 
 
+app.include_router(batches_router)
+
+
+@app.exception_handler(LLMError)
+async def llm_error_handler(_request: Request, exc: LLMError) -> JSONResponse:
+    return JSONResponse(status_code=502, content={"detail": exc.message, "code": exc.code})
+
+
 @app.get("/api/health")
 def health() -> Dict[str, Any]:
     return {"status": "ok", "llm": get_provider_status()}
+
+
+@app.get("/api/llm-calls")
+def list_llm_calls(limit: int = 50, failed_only: bool = False) -> List[Dict[str, Any]]:
+    """Every LLM call, newest first: exact messages, raw reply, model version and temperature."""
+    with get_conn() as conn:
+        rows = conn.execute(
+            f"SELECT * FROM llm_calls {'WHERE ok = 0' if failed_only else ''} ORDER BY id DESC LIMIT ?",
+            (max(1, min(limit, 1000)),),
+        ).fetchall()
+    out = []
+    for row in rows:
+        item = dict(row)
+        item["ok"] = bool(item["ok"])
+        item["messages"] = json.loads(item.pop("messages_json"))
+        out.append(item)
+    return out
 
 
 @app.get("/api/settings/llm")
@@ -395,7 +567,12 @@ def update_llm_settings(payload: LLMSettingsUpdate) -> Dict[str, Any]:
     runtime_llm_config.api_model = payload.api_model.strip()
     if payload.api_key is not None and payload.api_key.strip():
         runtime_llm_config.api_key = payload.api_key.strip()
-    return get_provider_status()
+    return test_connection()
+
+
+@app.post("/api/settings/llm/test")
+def test_llm_settings() -> Dict[str, Any]:
+    return test_connection()
 
 
 # ---------------------- FEEDS ----------------------
@@ -471,7 +648,6 @@ def fetch_all_feeds(
             feeds = [dict(r) for r in conn.execute("SELECT * FROM feeds WHERE id = ?", (feed_id,)).fetchall()]
         else:
             feeds = [dict(r) for r in conn.execute("SELECT * FROM feeds").fetchall()]
-        known_actors = _get_all_known_actor_names(conn)
 
     added_ids: List[int] = []
     errors: List[str] = []
@@ -512,20 +688,34 @@ def fetch_all_feeds(
                 )
                 aid = cur.lastrowid
                 added_ids.append(aid)
-                if auto_analyze:
-                    analysis = analyze_article_despin(
-                        entry["original_title"],
-                        entry["raw_text"],
-                        source_name=feed["name"],
-                        known_actors=known_actors,
-                    )
-                    _save_analysis(conn, aid, analysis)
 
-    if added_ids:
+    analyzed = 0
+    if auto_analyze:
+        blocked: Optional[LLMError] = None
+        for aid in added_ids:
+            if blocked:  # the setup itself is broken, so further calls would fail the same way
+                with get_conn() as conn:
+                    conn.execute("UPDATE articles SET analysis_error = ? WHERE id = ?", (blocked.message, aid))
+                continue
+            try:
+                _analyze_and_store(aid)
+                analyzed += 1
+            except LLMError as exc:
+                errors.append(f"Article {aid} not analyzed: {exc.message}")
+                if exc.code in SETUP_ERROR_CODES:
+                    blocked = exc
+
+    if analyzed:
         with get_conn() as conn:
             _rebuild_clusters_in_db(conn)
 
-    return {"fetched_feeds": len(feeds), "new_articles": len(added_ids), "article_ids": added_ids, "errors": errors}
+    return {
+        "fetched_feeds": len(feeds),
+        "new_articles": len(added_ids),
+        "analyzed_articles": analyzed,
+        "article_ids": added_ids,
+        "errors": errors,
+    }
 
 
 # ---------------------- ARTICLES & DE-SPIN ----------------------
@@ -569,6 +759,7 @@ def list_articles(limit: int = 50) -> List[ArticleOut]:
                 ingested_at=r["ingested_at"],
                 source_type=r["source_type"],
                 analysis=_row_to_analysis(r),
+                analysis_error=r["analysis_error"],
             )
             for r in rows
         ]
@@ -601,15 +792,7 @@ def ingest_url(payload: IngestUrlRequest) -> ArticleOut:
             )
             aid = cur.lastrowid
 
-        if payload.auto_analyze:
-            known_actors = _get_all_known_actor_names(conn)
-            result = analyze_article_despin(title, extracted, source_name=source_name, known_actors=known_actors)
-            _save_analysis(conn, aid, result)
-            _rebuild_clusters_in_db(conn)
-
-        article = _fetch_article_with_analysis(conn, aid)
-        assert article is not None
-        return article
+    return _store_and_try_analysis(aid, payload.auto_analyze)
 
 
 @app.post("/api/articles/ingest-paste", response_model=ArticleOut)
@@ -632,40 +815,32 @@ def ingest_paste(payload: IngestPasteRequest) -> ArticleOut:
         )
         aid = cur.lastrowid
 
-        if payload.auto_analyze:
-            known_actors = _get_all_known_actor_names(conn)
-            result = analyze_article_despin(
-                payload.title.strip(),
-                payload.text.strip(),
-                source_name=payload.source_name.strip(),
-                known_actors=known_actors,
-            )
-            _save_analysis(conn, aid, result)
-            _rebuild_clusters_in_db(conn)
-
-        article = _fetch_article_with_analysis(conn, aid)
-        assert article is not None
-        return article
+    return _store_and_try_analysis(aid, payload.auto_analyze)
 
 
 @app.post("/api/articles/{article_id}/analyze", response_model=ArticleOut)
 def reanalyze_article(article_id: int) -> ArticleOut:
+    _analyze_and_store(article_id)
     with get_conn() as conn:
-        row = conn.execute("SELECT * FROM articles WHERE id = ?", (article_id,)).fetchone()
-        if not row:
-            raise HTTPException(status_code=404, detail="Article not found")
-        known_actors = _get_all_known_actor_names(conn)
-        result = analyze_article_despin(
-            row["original_title"],
-            row["raw_text"],
-            source_name=row["source_name"],
-            known_actors=known_actors,
-        )
-        _save_analysis(conn, article_id, result)
         _rebuild_clusters_in_db(conn)
         article = _fetch_article_with_analysis(conn, article_id)
-        assert article is not None
-        return article
+    assert article is not None
+    return article
+
+
+@app.post("/api/articles/{article_id}/analyze-rules", response_model=ArticleOut)
+def analyze_article_rules_endpoint(article_id: int) -> ArticleOut:
+    """Rule-based reading aid, only on request. Never replaces an LLM analysis or feeds a forecast."""
+    with get_conn() as conn:
+        article = _fetch_article_with_analysis(conn, article_id)
+        if not article:
+            raise HTTPException(status_code=404, detail="Article not found")
+        if article.analysis and not article.analysis.rule_based:
+            raise HTTPException(status_code=409, detail="This article already has an LLM analysis.")
+        _save_analysis(conn, article_id, analyze_article_with_rules(article.original_title, article.raw_text))
+        article = _fetch_article_with_analysis(conn, article_id)
+    assert article is not None
+    return article
 
 
 @app.delete("/api/articles/{article_id}")
@@ -754,26 +929,25 @@ def synthesize_cluster_endpoint(cluster_id: int) -> ClusterOut:
 
     synth = synthesize_cluster_with_llm(payload)
     with get_conn() as conn:
-        if synth.get("updated"):
-            conn.execute(
-                """
-                UPDATE clusters
-                SET title = COALESCE(?, title),
-                    consensus_message = COALESCE(?, consensus_message),
-                    framing_comparison_json = COALESCE(?, framing_comparison_json),
-                    provider_used = ?,
-                    updated_at = ?
-                WHERE id = ?
-                """,
-                (
-                    synth.get("title"),
-                    synth.get("consensus_message"),
-                    json.dumps(synth["framing_comparison"]) if synth.get("framing_comparison") else None,
-                    synth["provider_used"],
-                    utc_now_iso(),
-                    cluster_id,
-                ),
-            )
+        conn.execute(
+            """
+            UPDATE clusters
+            SET title = COALESCE(?, title),
+                consensus_message = COALESCE(?, consensus_message),
+                framing_comparison_json = COALESCE(?, framing_comparison_json),
+                provider_used = ?,
+                updated_at = ?
+            WHERE id = ?
+            """,
+            (
+                synth["title"],
+                synth["consensus_message"],
+                json.dumps(synth["framing_comparison"]) if synth["framing_comparison"] else None,
+                synth["provider_used"],
+                utc_now_iso(),
+                cluster_id,
+            ),
+        )
         clusters = _fetch_clusters_from_db(conn)
         target = next((c for c in clusters if c.id == cluster_id), None)
         if not target:
@@ -804,59 +978,17 @@ def create_scenario_from_cluster(cluster_id: int) -> Dict[str, Any]:
         ).fetchall()
 
     combined_text = "\n\n---\n\n".join(
-        f"[{r['source_name']}]\n{r['raw_text'][:3000]}" for r in art_rows
+        f"[{r['source_name']}]\n{r['raw_text']}" for r in art_rows
     )
-    pseudo_analysis = {
-        "core_message": cluster.consensus_message,
-        "hard_facts": cluster.framing_comparison,
-        "extracted_actors": [a.model_dump() for a in cluster.extracted_actors],
-    }
-
-    generated = generate_scenario_from_article(
+    generated = generate_scenario(
         title=cluster.title,
         raw_text=combined_text,
         source_name=f"Multi-Source Cluster ({cluster.independent_count} independent / {cluster.echo_count} echoes filtered)",
-        analysis=pseudo_analysis,
     )
 
     now = utc_now_iso()
     with get_conn() as conn:
-        cur = conn.execute(
-            """
-            INSERT INTO scenarios (
-                title, question, axis_low_label, axis_high_label, threshold, base_rate, status, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?)
-            """,
-            (
-                generated["title"],
-                generated["question"],
-                generated["axis_low_label"],
-                generated["axis_high_label"],
-                generated["threshold"],
-                generated["base_rate"],
-                now,
-                now,
-            ),
-        )
-        sid = cur.lastrowid
-        for ac in generated["actors"]:
-            conn.execute(
-                """
-                INSERT OR IGNORE INTO actors (scenario_id, name, role, position, leverage, salience, credibility, notes)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    sid,
-                    ac["name"],
-                    ac["role"],
-                    ac["position"],
-                    ac["leverage"],
-                    ac["salience"],
-                    ac["credibility"],
-                    ac["notes"],
-                ),
-            )
-
+        sid = _insert_scenario(conn, generated)
         lead_actor = generated["actors"][0]["name"] if generated["actors"] else "Multi-Source Consensus"
         anchor_article_id = indep_ids[0] if indep_ids else None
         conn.execute(
@@ -879,7 +1011,7 @@ def create_scenario_from_cluster(cluster_id: int) -> Dict[str, Any]:
             ),
         )
 
-    return run_scenario_forecast_endpoint(sid)
+    return _detail_after_forecast(sid)
 
 
 @app.post("/api/scenarios/{scenario_id}/apply-cluster/{cluster_id}")
@@ -995,7 +1127,7 @@ def apply_cluster_to_scenario(scenario_id: int, cluster_id: int) -> Dict[str, An
 
         conn.execute("UPDATE scenarios SET updated_at = ? WHERE id = ?", (now, scenario_id))
 
-    return run_scenario_forecast_endpoint(scenario_id)
+    return _detail_after_forecast(scenario_id)
 
 
 # ---------------------- SCENARIOS, GAME THEORY & FORECASTS ----------------------
@@ -1011,7 +1143,11 @@ def list_scenarios() -> List[ScenarioSummaryOut]:
                 "SELECT COUNT(*) FROM actors WHERE scenario_id = ?", (r["id"],)
             ).fetchone()[0]
             latest_fc = conn.execute(
-                "SELECT probability, equilibrium_position FROM forecasts WHERE scenario_id = ? ORDER BY id DESC LIMIT 1",
+                f"""
+                SELECT probability, equilibrium_position FROM forecasts
+                WHERE scenario_id = ? AND {sql_not_rule_based('provider_used')}
+                ORDER BY id DESC LIMIT 1
+                """,
                 (r["id"],),
             ).fetchone()
             out.append(
@@ -1042,8 +1178,9 @@ def create_scenario(payload: ScenarioCreate) -> Dict[str, Any]:
         cur = conn.execute(
             """
             INSERT INTO scenarios (
-                title, question, axis_low_label, axis_high_label, threshold, base_rate, status, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?)
+                title, question, axis_low_label, axis_high_label, threshold, base_rate, status,
+                generated_by, base_rate_reason, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?)
             """,
             (
                 payload.title.strip(),
@@ -1052,6 +1189,8 @@ def create_scenario(payload: ScenarioCreate) -> Dict[str, Any]:
                 payload.axis_high_label.strip(),
                 payload.threshold,
                 payload.base_rate,
+                "manual",
+                "",
                 now,
                 now,
             ),
@@ -1080,78 +1219,23 @@ def create_scenario(payload: ScenarioCreate) -> Dict[str, Any]:
 @app.post("/api/scenarios/from-article/{article_id}")
 def create_scenario_from_article(article_id: int) -> Dict[str, Any]:
     """
-    Dynamically generates a full game-theory scenario (question, 0-100 axis,
-    3-6 real stakeholders, initial evidence log, and forecast) from any article.
+    A full scenario and forecast from a single run. The app itself uses /api/batches,
+    where the question is fixed first and the players are averaged over several runs.
     """
-    with get_conn() as conn:
-        article = _fetch_article_with_analysis(conn, article_id)
-        if not article:
-            raise HTTPException(status_code=404, detail="Article not found")
+    article = _llm_analyzed_article(article_id)
 
-        if not article.analysis:
-            known = _get_all_known_actor_names(conn)
-            res = analyze_article_despin(
-                article.original_title,
-                article.raw_text,
-                source_name=article.source_name,
-                known_actors=known,
-            )
-            _save_analysis(conn, article.id, res)
-            article = _fetch_article_with_analysis(conn, article_id)
-            assert article is not None
-
-    generated = generate_scenario_from_article(
+    generated = generate_scenario(
         title=article.original_title,
         raw_text=article.raw_text,
         source_name=article.source_name,
-        analysis=article.analysis.model_dump() if article.analysis else None,
     )
 
     now = utc_now_iso()
     with get_conn() as conn:
-        cur = conn.execute(
-            """
-            INSERT INTO scenarios (
-                title, question, axis_low_label, axis_high_label, threshold, base_rate, status, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?)
-            """,
-            (
-                generated["title"],
-                generated["question"],
-                generated["axis_low_label"],
-                generated["axis_high_label"],
-                generated["threshold"],
-                generated["base_rate"],
-                now,
-                now,
-            ),
-        )
-        sid = cur.lastrowid
-        for ac in generated["actors"]:
-            conn.execute(
-                """
-                INSERT OR IGNORE INTO actors (scenario_id, name, role, position, leverage, salience, credibility, notes)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    sid,
-                    ac["name"],
-                    ac["role"],
-                    ac["position"],
-                    ac["leverage"],
-                    ac["salience"],
-                    ac["credibility"],
-                    ac["notes"],
-                ),
-            )
-
+        sid = _insert_scenario(conn, generated)
         lead_actor = generated["actors"][0]["name"] if generated["actors"] else "Initial Evidence"
-        signal_type = article.analysis.signal_type if article.analysis else "mixed"
-        summary_note = (
-            article.analysis.core_message[:380]
-            if article.analysis
-            else article.original_title[:380]
-        )
+        signal_type = article.analysis.signal_type
+        summary_note = article.analysis.core_message[:380]
         conn.execute(
             """
             INSERT INTO evidence_log (
@@ -1162,7 +1246,26 @@ def create_scenario_from_article(article_id: int) -> Dict[str, Any]:
             (sid, article.id, lead_actor, 0.0, 0.0, 0.0, signal_type, f"Scenario seeded from article: {summary_note}", now),
         )
 
-    return run_scenario_forecast_endpoint(sid)
+    return _detail_after_forecast(sid)
+
+
+@app.post("/api/batches/{batch_id}/scenario")
+def create_scenario_from_batch(batch_id: int) -> Dict[str, Any]:
+    """Scenario from the players that at least half of the runs agree on, with median numbers."""
+    batch = load_batch(batch_id)
+    if batch["status"] == "running":
+        raise HTTPException(status_code=409, detail="The runs are still going.")
+    consensus = (batch["summary"] or {}).get("consensus")
+    if not consensus:
+        raise HTTPException(
+            status_code=409, detail="The runs agree on fewer than two players, so there is no reliable scenario."
+        )
+    n = batch["summary"]["runs"]
+    with get_conn() as conn:
+        sid = _insert_scenario(
+            conn, {**batch, **consensus, "provider_used": f"{batch['model']} (median of {n} run{'s' if n > 1 else ''})"}
+        )
+    return _detail_after_forecast(sid)
 
 
 @app.delete("/api/scenarios/{scenario_id}")
@@ -1201,11 +1304,14 @@ def get_scenario_detail(scenario_id: int) -> Dict[str, Any]:
                 scenario_id=r["scenario_id"],
                 equilibrium_position=r["equilibrium_position"],
                 probability=r["probability"],
+                model_probability=r["model_probability"],
+                llm_adjustment=r["llm_adjustment"],
                 strategist_view=r["strategist_view"],
                 skeptic_view=r["skeptic_view"],
                 synthesis=r["synthesis"],
                 invalidation_triggers=json.loads(r["invalidation_triggers_json"]),
                 provider_used=r["provider_used"],
+                scored=not is_rule_based(r["provider_used"]),
                 created_at=r["created_at"],
             ).model_dump()
             for r in conn.execute(
@@ -1220,10 +1326,27 @@ def get_scenario_detail(scenario_id: int) -> Dict[str, Any]:
         "scenario": scenario,
         "actors": actors,
         "game_theory": game,
+        "model_probability": round(model_probability(scenario, game), 4),
         "evidence_log": evidence,
         "forecasts": forecasts,
         "brier_resolution": brier_res,
     }
+
+
+@app.patch("/api/scenarios/{scenario_id}/base-rate")
+def update_base_rate(scenario_id: int, payload: BaseRateUpdate) -> Dict[str, Any]:
+    with get_conn() as conn:
+        row = conn.execute("SELECT status FROM scenarios WHERE id = ?", (scenario_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Scenario not found")
+        if row["status"] == "resolved":
+            # The scoreboard compares forecasts with this number, so it must not change afterwards
+            raise HTTPException(status_code=409, detail="The base rate can't be changed once the outcome is known.")
+        conn.execute(
+            "UPDATE scenarios SET base_rate = ?, base_rate_reason = ?, updated_at = ? WHERE id = ?",
+            (payload.base_rate, payload.reason.strip() or "Set by hand, no reason given.", utc_now_iso(), scenario_id),
+        )
+    return get_scenario_detail(scenario_id)
 
 
 @app.post("/api/scenarios/{scenario_id}/resolve")
@@ -1234,7 +1357,6 @@ def resolve_scenario_endpoint(scenario_id: int, payload: ResolveScenarioRequest)
         srow = conn.execute("SELECT * FROM scenarios WHERE id = ?", (scenario_id,)).fetchone()
         if not srow:
             raise HTTPException(status_code=404, detail="Scenario not found")
-        _ensure_initial_forecast(conn, scenario_id)
         conn.execute(
             """
             UPDATE scenarios
@@ -1352,27 +1474,13 @@ def apply_article_to_scenario(scenario_id: int, payload: ApplyArticleToScenarioR
     Applies a de-spun article's extracted stakeholder shifts (or an explicit manual delta)
     to the scenario's actors, logs the audit trail, and recomputes the game-theory forecast.
     """
+    with get_conn() as conn:
+        if not conn.execute("SELECT 1 FROM scenarios WHERE id = ?", (scenario_id,)).fetchone():
+            raise HTTPException(status_code=404, detail="Scenario not found")
+    article = _llm_analyzed_article(payload.article_id)
+
     now = utc_now_iso()
     with get_conn() as conn:
-        srow = conn.execute("SELECT * FROM scenarios WHERE id = ?", (scenario_id,)).fetchone()
-        if not srow:
-            raise HTTPException(status_code=404, detail="Scenario not found")
-
-        article = _fetch_article_with_analysis(conn, payload.article_id)
-        if not article:
-            raise HTTPException(status_code=404, detail="Article not found")
-        if not article.analysis:
-            known = _get_all_known_actor_names(conn)
-            res = analyze_article_despin(
-                article.original_title,
-                article.raw_text,
-                source_name=article.source_name,
-                known_actors=known,
-            )
-            _save_analysis(conn, article.id, res)
-            article = _fetch_article_with_analysis(conn, payload.article_id)
-            assert article is not None and article.analysis is not None
-
         actors_rows = {
             r["name"].lower(): dict(r)
             for r in conn.execute("SELECT * FROM actors WHERE scenario_id = ?", (scenario_id,)).fetchall()
@@ -1480,53 +1588,18 @@ def apply_article_to_scenario(scenario_id: int, payload: ApplyArticleToScenarioR
 
         conn.execute("UPDATE scenarios SET updated_at = ? WHERE id = ?", (now, scenario_id))
 
-    return run_scenario_forecast_endpoint(scenario_id)
+    return _detail_after_forecast(scenario_id)
 
 
 @app.post("/api/scenarios/{scenario_id}/forecast")
 def run_scenario_forecast_endpoint(scenario_id: int) -> Dict[str, Any]:
-    with get_conn() as conn:
-        srow = conn.execute("SELECT * FROM scenarios WHERE id = ?", (scenario_id,)).fetchone()
-        if not srow:
-            raise HTTPException(status_code=404, detail="Scenario not found")
-        scenario = dict(srow)
-        actors = [
-            dict(r)
-            for r in conn.execute("SELECT * FROM actors WHERE scenario_id = ?", (scenario_id,)).fetchall()
-        ]
-        evidence = [
-            dict(r)
-            for r in conn.execute(
-                "SELECT * FROM evidence_log WHERE scenario_id = ? ORDER BY id DESC LIMIT 6",
-                (scenario_id,),
-            ).fetchall()
-        ]
-        game = run_spatial_bargaining(actors, threshold=scenario["threshold"])
-        fc = generate_scenario_forecast(scenario, actors, game, evidence)
-        conn.execute(
-            """
-            INSERT INTO forecasts (
-                scenario_id, equilibrium_position, probability, strategist_view, skeptic_view,
-                synthesis, invalidation_triggers_json, provider_used, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                scenario_id,
-                fc["equilibrium_position"],
-                fc["probability"],
-                fc["strategist_view"],
-                fc["skeptic_view"],
-                fc["synthesis"],
-                json.dumps(fc["invalidation_triggers"]),
-                fc["provider_used"],
-                utc_now_iso(),
-            ),
-        )
-
+    _run_forecast(scenario_id)
     return get_scenario_detail(scenario_id)
 
 
 @app.post("/api/scenarios/{scenario_id}/export-report")
 def export_scenario_report(scenario_id: int, polish_with_llm: bool = False) -> Dict[str, Any]:
     detail = get_scenario_detail(scenario_id)
+    if not any(f["scored"] for f in detail["forecasts"]):
+        raise HTTPException(status_code=409, detail="Run a forecast first: there is no LLM forecast to report yet.")
     return build_scenario_reports(detail, polish_with_llm=polish_with_llm)

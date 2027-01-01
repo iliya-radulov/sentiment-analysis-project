@@ -2,16 +2,122 @@ import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Brain, ShieldAlert, Sparkles, RefreshCw, Compass, History, Share2 } from 'lucide-react';
 import ReportExportModal from './ReportExportModal';
+import { api } from '../api';
 
-export default function ForecastPanel({ detail, onRunForecast, running, onNotify = () => {} }) {
+const pct = (p) => `${(p * 100).toFixed(1)}%`;
+
+// "82.3% maths − 5.0 LLM = 77.3%"
+function Breakdown({ forecast }) {
+  if (forecast.model_probability == null) return 'Maths and LLM parts were not stored for this older run.';
+  const adj = forecast.llm_adjustment * 100;
+  return `${pct(forecast.model_probability)} maths ${adj < 0 ? '−' : '+'} ${Math.abs(adj).toFixed(1)} LLM = ${pct(forecast.probability)}`;
+}
+
+function BaseRateEditor({ scenario, onReload, onNotify }) {
+  const [open, setOpen] = useState(false);
+  const [value, setValue] = useState(50);
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const current = Math.round(scenario.base_rate * 100);
+
+  const save = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      await api.updateBaseRate(scenario.id, { base_rate: Number(value) / 100, reason });
+      await onReload();
+      setOpen(false);
+      onNotify('Base rate changed. Re-run the forecast to use it.');
+    } catch (err) {
+      onNotify(`Error: ${err.message}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="card-elevated" style={{ marginTop: 14 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+        <strong style={{ fontSize: 12 }}>
+          Base rate: <span className="mono">{current}%</span>
+        </strong>
+        {scenario.status !== 'resolved' && !open && (
+          <button
+            className="btn btn-ghost"
+            style={{ fontSize: 12, padding: '3px 8px' }}
+            onClick={() => {
+              setValue(current);
+              setReason(scenario.base_rate_reason || '');
+              setOpen(true);
+            }}
+          >
+            Edit
+          </button>
+        )}
+      </div>
+      {!open && (
+        <p style={{ margin: '4px 0 0', fontSize: 12, lineHeight: 1.5, color: scenario.base_rate_reason ? 'var(--text-secondary)' : 'var(--amber)' }}>
+          {scenario.base_rate_reason || 'No reason recorded: treat this number as a placeholder and set your own.'}
+        </p>
+      )}
+      {open && (
+        <form onSubmit={save} style={{ display: 'grid', gap: 8, marginTop: 8 }}>
+          <label className="label" htmlFor="base-rate-input">
+            How often does this kind of question end in YES? (1–99%)
+          </label>
+          <input
+            id="base-rate-input"
+            className="input mono"
+            type="number"
+            min="1"
+            max="99"
+            step="1"
+            required
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+          />
+          <input
+            className="input"
+            maxLength={500}
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            aria-label="Reason for the base rate"
+            placeholder="Why? (comparable cases, source)"
+          />
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+            <button type="button" className="btn btn-ghost" onClick={() => setOpen(false)}>
+              Cancel
+            </button>
+            <button type="submit" className="btn btn-primary" disabled={busy}>
+              Save
+            </button>
+          </div>
+        </form>
+      )}
+    </div>
+  );
+}
+
+export default function ForecastPanel({ detail, onRunForecast, onReload = async () => {}, running, onNotify = () => {} }) {
   const [showExport, setShowExport] = useState(false);
-  const latest = detail?.forecasts?.[0];
-  const forecasts = detail?.forecasts || [];
+  const allForecasts = detail?.forecasts || [];
+  // Rule-based v1 fallbacks are kept in the database but are not forecasts
+  const forecasts = allForecasts.filter((f) => f.scored !== false);
+  const hiddenCount = allForecasts.length - forecasts.length;
+  const latest = forecasts[0];
+  const isRuleScenario = detail?.scenario?.generated_by === 'rule-based';
+  const currentEq = detail?.game_theory?.equilibrium_position;
+  const mathNow = detail?.model_probability;
+  const isStale =
+    latest &&
+    (latest.model_probability != null && mathNow !== undefined
+      ? Math.abs(mathNow - latest.model_probability) > 0.0005
+      : currentEq !== undefined && Math.abs(currentEq - latest.equilibrium_position) > 0.05);
   const evidence = detail?.evidence_log || [];
   const probPct = latest ? Math.round(latest.probability * 100) : 50;
   const radius = 52;
   const circumference = Math.PI * radius; // semi-circle arc
-  const dashOffset = circumference * (1 - (latest ? latest.probability : 0.5));
+  const dashOffset = circumference * (1 - (latest ? latest.probability : 0));
 
   const probColor =
     probPct >= 62 ? 'var(--emerald)' : probPct <= 38 ? 'var(--rose)' : 'var(--amber)';
@@ -30,6 +136,7 @@ export default function ForecastPanel({ detail, onRunForecast, running, onNotify
               className="btn btn-primary"
               style={{ padding: '6px 11px', fontSize: 12 }}
               onClick={() => setShowExport(true)}
+              disabled={!latest}
               title="Export LinkedIn post or Markdown strategic report"
             >
               <Share2 size={13} />
@@ -39,10 +146,10 @@ export default function ForecastPanel({ detail, onRunForecast, running, onNotify
               className="btn btn-secondary"
               style={{ padding: '6px 11px', fontSize: 12 }}
               onClick={onRunForecast}
-              disabled={running}
+              disabled={running || isRuleScenario}
             >
               <RefreshCw size={13} />
-              {running ? 'Running...' : 'Re-Run'}
+              {running ? 'Running...' : latest ? 'Re-Run' : 'Run Forecast'}
             </button>
           </div>
         </div>
@@ -76,7 +183,7 @@ export default function ForecastPanel({ detail, onRunForecast, running, onNotify
               fontWeight="700"
               className="mono"
             >
-              {probPct}%
+              {latest ? `${probPct}%` : '—'}
             </text>
             <text
               x="68"
@@ -101,15 +208,36 @@ export default function ForecastPanel({ detail, onRunForecast, running, onNotify
               </span>
             </div>
             <p style={{ margin: '6px 0 0', fontSize: 13, lineHeight: 1.55, color: 'var(--text-primary)' }}>
-              {latest?.synthesis || 'Run a forecast to synthesize strategist and skeptic views.'}
+              {latest?.synthesis ||
+                (isRuleScenario
+                  ? 'No forecast: v1 invented the actors in this scenario with fixed rules after an LLM call failed. Spawn a new scenario from its article.'
+                  : 'No LLM forecast yet. Run one to get the strategist and skeptic views.')}
             </p>
+            {isStale && (
+              <div style={{ marginTop: 8, fontSize: 12, color: 'var(--amber)' }}>
+                The scenario has changed since this forecast: the maths now gives {pct(mathNow)}. Re-run it.
+              </div>
+            )}
+            {hiddenCount > 0 && (
+              <div style={{ marginTop: 8, fontSize: 11, color: 'var(--text-muted)' }}>
+                {hiddenCount} rule-based v1 result{hiddenCount === 1 ? '' : 's'} hidden and not scored.
+              </div>
+            )}
             {latest && (
               <div style={{ marginTop: 8, fontSize: 11, color: 'var(--text-muted)' }} className="mono">
-                75% Game Equilibrium + 25% Base Rate ({Math.round((detail?.scenario?.base_rate ?? 0.5) * 100)}%) · engine: {latest.provider_used}
+                <span style={{ color: 'var(--text-primary)', fontSize: 12 }}>
+                  <Breakdown forecast={latest} />
+                </span>
+                <br />
+                maths = 75% bargaining + 25% base rate · {latest.provider_used}
               </div>
             )}
           </div>
         </div>
+
+        {detail?.scenario && !isRuleScenario && (
+          <BaseRateEditor key={detail.scenario.id} scenario={detail.scenario} onReload={onReload} onNotify={onNotify} />
+        )}
 
         {latest && (
           <div style={{ display: 'grid', gap: 10, marginTop: 16 }}>
@@ -164,7 +292,7 @@ export default function ForecastPanel({ detail, onRunForecast, running, onNotify
               <History size={15} color="var(--accent-indigo)" />
               <h4 style={{ margin: 0, fontSize: 13 }}>Forecast Probability History</h4>
             </div>
-            <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>Oldest → Latest</span>
+            <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>White line = maths only · Oldest → Latest</span>
           </div>
           <div style={{ position: 'relative', display: 'flex', alignItems: 'flex-end', gap: 8, height: 84, paddingBottom: 18 }}>
             {/* 50% Toss-up Reference Line */}
@@ -184,7 +312,7 @@ export default function ForecastPanel({ detail, onRunForecast, running, onNotify
               return (
                 <div
                   key={f.id || i}
-                  title={`Run #${i + 1}: ${Math.round(f.probability * 100)}% (Equilibrium ${f.equilibrium_position})`}
+                  title={`Run #${i + 1}: ${Breakdown({ forecast: f })} (Equilibrium ${f.equilibrium_position})`}
                   style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, position: 'relative' }}
                 >
                   <span className="mono" style={{ fontSize: 10, color: isLatest ? 'var(--accent)' : 'var(--text-muted)', fontWeight: isLatest ? 700 : 400 }}>
@@ -203,6 +331,18 @@ export default function ForecastPanel({ detail, onRunForecast, running, onNotify
                         : 'rgba(148,163,184,0.22)',
                     }}
                   />
+                  {f.model_probability != null && (
+                    <span
+                      style={{
+                        position: 'absolute',
+                        bottom: Math.round(f.model_probability * 56),
+                        width: '100%',
+                        maxWidth: 42,
+                        height: 2,
+                        background: 'var(--text-primary)',
+                      }}
+                    />
+                  )}
                   <span className="mono" style={{ position: 'absolute', bottom: -16, fontSize: 9.5, color: 'var(--text-muted)' }}>
                     {isLatest ? 'Now' : `#${i + 1}`}
                   </span>

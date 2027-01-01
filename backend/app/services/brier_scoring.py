@@ -3,6 +3,8 @@ from __future__ import annotations
 import sqlite3
 from typing import Any, Dict, List
 
+from .provenance import sql_not_rule_based
+
 
 def brier_score(probability: float, outcome: float) -> float:
     p = max(0.0, min(1.0, float(probability)))
@@ -26,20 +28,21 @@ def compute_scenario_brier(conn: sqlite3.Connection, scenario_row: Dict[str, Any
     base_rate = float(scenario_row.get("base_rate", 0.5))
 
     fc_rows = conn.execute(
-        "SELECT probability, equilibrium_position, created_at FROM forecasts WHERE scenario_id = ? ORDER BY id ASC",
+        f"""
+        SELECT probability, equilibrium_position, created_at FROM forecasts
+        WHERE scenario_id = ? AND {sql_not_rule_based('provider_used')}
+        ORDER BY id ASC
+        """,
         (scenario_row["id"],),
     ).fetchall()
 
-    if fc_rows:
-        probs = [float(r["probability"]) for r in fc_rows]
-        initial_prob = probs[0]
-        final_prob = probs[-1]
-        final_eq = float(fc_rows[-1]["equilibrium_position"])
-    else:
-        initial_prob = base_rate
-        final_prob = base_rate
-        final_eq = 50.0
-        probs = [base_rate]
+    if not fc_rows:
+        return None  # Resolved, but no real forecast was ever made: nothing to score.
+
+    probs = [float(r["probability"]) for r in fc_rows]
+    initial_prob = probs[0]
+    final_prob = probs[-1]
+    final_eq = float(fc_rows[-1]["equilibrium_position"])
 
     final_bs = brier_score(final_prob, outcome)
     initial_bs = brier_score(initial_prob, outcome)
@@ -86,11 +89,13 @@ def compute_global_scoreboard(conn: sqlite3.Connection) -> Dict[str, Any]:
 
     resolved_items.sort(key=lambda x: x["resolved_at"] or "", reverse=True)
     n = len(resolved_items)
+    unscored_count = len(rows) - active_count - n
 
     if n == 0:
         return {
             "resolved_count": 0,
             "active_count": active_count,
+            "unscored_count": unscored_count,
             "mean_brier_score": None,
             "mean_trajectory_brier": None,
             "mean_base_rate_brier": None,
@@ -112,6 +117,7 @@ def compute_global_scoreboard(conn: sqlite3.Connection) -> Dict[str, Any]:
     return {
         "resolved_count": n,
         "active_count": active_count,
+        "unscored_count": unscored_count,
         "mean_brier_score": round(mean_bs, 4),
         "mean_trajectory_brier": round(mean_traj, 4),
         "mean_base_rate_brier": round(mean_base, 4),

@@ -1,9 +1,10 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Radar, Newspaper, Sliders, Cpu, HelpCircle, Trophy } from 'lucide-react';
+import { Radar, Newspaper, Sliders, Cpu, HelpCircle, Trophy, Repeat } from 'lucide-react';
 import { api, IS_DEMO_MODE } from './api';
 import ReaderView from './components/ReaderView';
 import ArenaView from './components/ArenaView';
+import RunsView from './components/RunsView';
 import ScoreboardView from './components/ScoreboardView';
 import SettingsModal from './components/SettingsModal';
 import ManualModal from './components/ManualModal';
@@ -17,10 +18,12 @@ export default function App() {
   const [scorecards, setScorecards] = useState([]);
   const [scoreboard, setScoreboard] = useState(null);
   const [scenarios, setScenarios] = useState([]);
-  const [activeScenarioId, setActiveScenarioId] = useState(null);
+  // A ref, so that a refresh started right after a switch can't return to the old scenario
+  const activeScenarioId = useRef(null);
   const [scenarioDetail, setScenarioDetail] = useState(null);
   const [showSettings, setShowSettings] = useState(false);
   const [showManual, setShowManual] = useState(false);
+  const [batchId, setBatchId] = useState(null);
   const [toast, setToast] = useState('');
 
   const notify = useCallback((msg) => {
@@ -31,7 +34,7 @@ export default function App() {
   const loadScenarioDetail = useCallback(async (id) => {
     if (!id) return;
     const detail = await api.getScenarioDetail(id);
-    setScenarioDetail(detail);
+    if (id === activeScenarioId.current) setScenarioDetail(detail);
   }, []);
 
   const loadAll = useCallback(async () => {
@@ -53,29 +56,29 @@ export default function App() {
       setScoreboard(scoreboardResp);
       setScenarios(scenarioList);
 
-      const targetId = activeScenarioId || scenarioList[0]?.id;
+      const keep = scenarioList.some((s) => s.id === activeScenarioId.current);
+      const targetId = keep ? activeScenarioId.current : scenarioList[0]?.id;
       if (targetId) {
-        setActiveScenarioId(targetId);
+        activeScenarioId.current = targetId;
         await loadScenarioDetail(targetId);
       }
     } catch (err) {
       notify(`Backend unreachable: ${err.message}`);
     }
-  }, [activeScenarioId, loadScenarioDetail, notify]);
+  }, [loadScenarioDetail, notify]);
 
   useEffect(() => {
     loadAll();
   }, [loadAll]);
 
   const handleSelectScenario = async (id) => {
-    setActiveScenarioId(id);
+    activeScenarioId.current = id;
     await loadScenarioDetail(id);
   };
 
   const handleAppliedToScenario = async (sid) => {
-    setActiveScenarioId(sid);
+    activeScenarioId.current = sid;
     await loadAll();
-    await loadScenarioDetail(sid);
     setTab('arena');
   };
 
@@ -83,7 +86,7 @@ export default function App() {
     const scenarioList = await api.listScenarios();
     setScenarios(scenarioList);
     const nextId = scenarioList[0]?.id || null;
-    setActiveScenarioId(nextId);
+    activeScenarioId.current = nextId;
     if (nextId) {
       await loadScenarioDetail(nextId);
     } else {
@@ -91,6 +94,15 @@ export default function App() {
     }
   };
 
+  // A green light needs a real answer from the model, so ask once for untested settings
+  const needsTest = llmStatus?.problem === 'Not tested yet';
+  useEffect(() => {
+    if (!needsTest) return;
+    api.testLLM().then(setLlmStatus).catch((err) => notify(`LLM test failed: ${err.message}`));
+  }, [needsTest, notify]);
+
+  const modelName =
+    llmStatus && (llmStatus.active_provider === 'ollama' ? llmStatus.ollama.selected_model : llmStatus.api.model);
   const providerLabel = llmStatus
     ? llmStatus.active_provider === 'demo'
       ? 'Interactive Portfolio Demo'
@@ -98,7 +110,9 @@ export default function App() {
       ? llmStatus.active_provider === 'ollama'
         ? `Ollama (${llmStatus.ollama.selected_model})`
         : `API (${llmStatus.api.model})`
-      : 'Local Fallback (Start Ollama)'
+      : needsTest
+      ? `Testing ${modelName}...`
+      : `${modelName}: ${llmStatus.problem}`
     : 'Connecting...';
 
   return (
@@ -118,6 +132,7 @@ export default function App() {
           {[
             { id: 'arena', label: 'Strategic Arena', icon: Radar },
             { id: 'reader', label: 'De-Spin Reader', icon: Newspaper },
+            ...(IS_DEMO_MODE ? [] : [{ id: 'runs', label: 'Runs', icon: Repeat }]),
             {
               id: 'scoreboard',
               label: scoreboard?.resolved_count
@@ -167,7 +182,7 @@ export default function App() {
             <HelpCircle size={14} color="var(--accent)" />
             <span>Guide</span>
           </button>
-          <button className="status-chip" onClick={() => setShowSettings(true)}>
+          <button className="status-chip" onClick={() => setShowSettings(true)} title={llmStatus?.problem_detail || 'This model has answered a real call'}>
             <span className={`dot ${llmStatus?.active_ready ? 'ok' : 'warn'}`} />
             <Cpu size={13} />
             <span className="mono">{providerLabel}</span>
@@ -218,6 +233,25 @@ export default function App() {
               onRefreshAll={loadAll}
               onAppliedToScenario={handleAppliedToScenario}
               onSpawnedScenario={handleAppliedToScenario}
+              onRunsStarted={(id) => {
+                setBatchId(id);
+                setTab('runs');
+              }}
+              onNotify={notify}
+            />
+          </motion.main>
+        ) : tab === 'runs' ? (
+          <motion.main
+            key="runs"
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: 0.2 }}
+          >
+            <RunsView
+              batchId={batchId}
+              onSelectBatch={setBatchId}
+              onScenarioCreated={handleAppliedToScenario}
               onNotify={notify}
             />
           </motion.main>
@@ -254,7 +288,7 @@ export default function App() {
             onClose={() => setShowSettings(false)}
             onSaved={(updated) => {
               setLlmStatus(updated);
-              notify('LLM provider settings updated.');
+              notify(updated.problem ? `Saved, but not ready: ${updated.problem}` : 'LLM provider settings updated.');
             }}
           />
         )}

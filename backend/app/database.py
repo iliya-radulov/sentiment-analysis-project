@@ -123,6 +123,54 @@ CREATE TABLE IF NOT EXISTS forecasts (
     created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS llm_calls (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at TEXT NOT NULL,
+    purpose TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    model TEXT NOT NULL,
+    model_version TEXT NOT NULL DEFAULT '',
+    temperature REAL NOT NULL,
+    messages_json TEXT NOT NULL,
+    raw_response TEXT NOT NULL,
+    ok INTEGER NOT NULL,
+    error_code TEXT,
+    error_message TEXT,
+    duration_ms INTEGER NOT NULL,
+    num_ctx INTEGER,
+    prompt_tokens INTEGER,
+    base_url TEXT
+);
+
+CREATE TABLE IF NOT EXISTS batches (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    article_id INTEGER REFERENCES articles(id) ON DELETE SET NULL,
+    article_title TEXT NOT NULL,
+    title TEXT NOT NULL,
+    question TEXT NOT NULL,
+    axis_low_label TEXT NOT NULL,
+    axis_high_label TEXT NOT NULL,
+    threshold REAL NOT NULL,
+    requested_runs INTEGER NOT NULL,
+    model TEXT NOT NULL,
+    status TEXT NOT NULL,
+    error TEXT,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS batch_runs (
+    batch_id INTEGER NOT NULL REFERENCES batches(id) ON DELETE CASCADE,
+    idx INTEGER NOT NULL,
+    error TEXT,
+    base_rate REAL,
+    base_rate_reason TEXT NOT NULL DEFAULT '',
+    actors_json TEXT NOT NULL,
+    equilibrium_position REAL,
+    probability REAL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (batch_id, idx)
+);
+
 CREATE TABLE IF NOT EXISTS clusters (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     title TEXT NOT NULL,
@@ -164,6 +212,37 @@ def _run_migrations(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE scenarios ADD COLUMN resolution_notes TEXT NOT NULL DEFAULT ''")
     if "resolved_at" not in sc_cols:
         conn.execute("ALTER TABLE scenarios ADD COLUMN resolved_at TEXT")
+    if "generated_by" not in sc_cols:
+        conn.execute("ALTER TABLE scenarios ADD COLUMN generated_by TEXT NOT NULL DEFAULT ''")
+        # v1.x filled scenarios with invented actors when the LLM failed; mark those once.
+        conn.execute(
+            """
+            UPDATE scenarios SET generated_by = 'rule-based'
+            WHERE id IN (
+                SELECT scenario_id FROM actors
+                WHERE role = 'Extracted entity from source text' OR notes LIKE 'Starter stakeholder (%'
+            )
+            """
+        )
+
+    if "base_rate_reason" not in sc_cols:
+        conn.execute("ALTER TABLE scenarios ADD COLUMN base_rate_reason TEXT NOT NULL DEFAULT ''")
+
+    fc_cols = {r[1] for r in conn.execute("PRAGMA table_info(forecasts)").fetchall()}
+    for col in ("model_probability", "llm_adjustment"):
+        if col not in fc_cols:
+            conn.execute(f"ALTER TABLE forecasts ADD COLUMN {col} REAL")
+
+    call_cols = {r[1] for r in conn.execute("PRAGMA table_info(llm_calls)").fetchall()}
+    for col in ("num_ctx", "prompt_tokens"):
+        if col not in call_cols:
+            conn.execute(f"ALTER TABLE llm_calls ADD COLUMN {col} INTEGER")
+    if "base_url" not in call_cols:
+        conn.execute("ALTER TABLE llm_calls ADD COLUMN base_url TEXT")
+
+    art_cols = {r[1] for r in conn.execute("PRAGMA table_info(articles)").fetchall()}
+    if "analysis_error" not in art_cols:
+        conn.execute("ALTER TABLE articles ADD COLUMN analysis_error TEXT")
 
 
 def init_db(seed_demo: bool = True) -> None:
@@ -225,8 +304,9 @@ def _seed_demo_data_if_empty(conn: sqlite3.Connection) -> None:
     cur = conn.execute(
         """
         INSERT INTO scenarios (
-            title, question, axis_low_label, axis_high_label, threshold, base_rate, status, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?)
+            title, question, axis_low_label, axis_high_label, threshold, base_rate, status,
+            generated_by, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, 'active', 'seed-demo', ?, ?)
         """,
         (
             "EU AI Enforcement & Open-Weights Mandate",

@@ -3,7 +3,8 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, List, Optional
 
-from .llm_provider import generate_json
+from .llm_provider import generate_json, require_between, require_text, text_list
+from .provenance import RULE_BASED
 
 
 DESPIN_SYSTEM_PROMPT = """You are an adversarial intelligence analyst and multilingual de-spin NLP extractor.
@@ -18,9 +19,9 @@ Classify signal_type carefully using these strict definitions:
 
 Return STRICT JSON matching this exact schema:
 {
-  "detected_language": "en",
+  "detected_language": "<two-letter code of the original text>",
   "core_message": "2-3 clear English sentences stating what the body actually reports without spin.",
-  "headline_divergence_score": 0,
+  "headline_divergence_score": <integer 0 to 100>,
   "spin_explanation": "1-2 English sentences comparing the headline against what the body actually supports.",
   "signal_type": "costly_action | mixed | cheap_talk",
   "hard_facts": ["Verifiable concrete fact, metric, study, or action 1", "..."],
@@ -30,13 +31,15 @@ Return STRICT JSON matching this exact schema:
     {
       "actor": "Concrete stakeholder, country, regulator, company, or coalition",
       "stance_summary": "What this text reveals about their strategic position or incentive",
-      "position_delta": 0.0,
-      "salience_delta": 0.0,
-      "credibility_delta": 0.0
+      "position_delta": <number -20 to 20>,
+      "salience_delta": <number -0.2 to 0.2>,
+      "credibility_delta": <number -0.2 to 0.2>
     }
   ]
 }
-Keep position_delta in [-20, 20], salience_delta in [-0.2, 0.2], credibility_delta in [-0.2, 0.2].
+Replace every <...> with your own judgment of THIS text.
+headline_divergence_score: 0 = the headline says exactly what the body supports, 50 = it exaggerates or leaves out an important caveat, 100 = the body contradicts it. It must agree with your spin_explanation.
+The three deltas say how this text changes what we know about the actor; use 0 only when it changes nothing.
 """
 
 
@@ -134,7 +137,7 @@ def _clamp(val: float, lo: float, hi: float) -> float:
 
 
 def detect_language_heuristic(text: str) -> str:
-    """Lightweight script & stopword detector for offline fallback."""
+    """Lightweight script & stopword detector."""
     sample = text[:2000]
     cyrillic = len(re.findall(r"[\u0400-\u04FF]", sample))
     cjk = len(re.findall(r"[\u4E00-\u9FFF]", sample))
@@ -175,49 +178,46 @@ def _unicode_words(text: str, min_len: int = 4) -> set[str]:
     return {w for w in words if len(w) >= min_len and w not in stop}
 
 
-def _normalize_analysis(raw: Dict[str, Any], provider_used: str, fallback_lang: str = "en") -> Dict[str, Any]:
-    signal_type = str(raw.get("signal_type", "mixed")).lower().strip()
+def _validate_llm_analysis(raw: Dict[str, Any], fallback_lang: str) -> Dict[str, Any]:
+    signal_type = require_text(raw, "signal_type").lower()
     if signal_type not in {"costly_action", "mixed", "cheap_talk"}:
-        signal_type = "mixed"
+        raise ValueError(f"'signal_type' has the unknown value '{signal_type[:60]}'")
 
-    lang = str(raw.get("detected_language", fallback_lang) or fallback_lang).lower().strip()[:10]
-    if not lang:
-        lang = fallback_lang
-
+    actors_raw = raw.get("extracted_actors") or []
+    if not isinstance(actors_raw, list):
+        raise ValueError("'extracted_actors' is not a list")
     actors_out = []
-    for item in raw.get("extracted_actors", []) or []:
+    for item in actors_raw:
         if not isinstance(item, dict) or not item.get("actor"):
             continue
         actors_out.append(
             {
                 "actor": str(item["actor"])[:120],
-                "stance_summary": str(item.get("stance_summary", ""))[:300],
-                "position_delta": round(_clamp(item.get("position_delta", 0.0), -25.0, 25.0), 2),
-                "salience_delta": round(_clamp(item.get("salience_delta", 0.0), -0.25, 0.25), 3),
-                "credibility_delta": round(_clamp(item.get("credibility_delta", 0.0), -0.25, 0.25), 3),
+                "stance_summary": str(item.get("stance_summary") or "")[:300],
+                "position_delta": round(_clamp(item.get("position_delta") or 0.0, -25.0, 25.0), 2),
+                "salience_delta": round(_clamp(item.get("salience_delta") or 0.0, -0.25, 0.25), 3),
+                "credibility_delta": round(_clamp(item.get("credibility_delta") or 0.0, -0.25, 0.25), 3),
             }
         )
 
     return {
-        "provider_used": provider_used,
-        "detected_language": lang,
-        "core_message": str(raw.get("core_message", "")).strip() or "No core message extracted.",
-        "headline_divergence_score": int(round(_clamp(raw.get("headline_divergence_score", 35), 0, 100))),
-        "spin_explanation": str(raw.get("spin_explanation", "")).strip() or "No spin commentary provided.",
+        "detected_language": str(raw.get("detected_language") or fallback_lang).lower().strip()[:10] or fallback_lang,
+        "core_message": require_text(raw, "core_message"),
+        "headline_divergence_score": int(round(require_between(raw, "headline_divergence_score", 0, 100))),
+        "spin_explanation": require_text(raw, "spin_explanation"),
         "signal_type": signal_type,
-        "hard_facts": [str(x).strip() for x in (raw.get("hard_facts") or []) if str(x).strip()][:8],
-        "cheap_talk": [str(x).strip() for x in (raw.get("cheap_talk") or []) if str(x).strip()][:8],
-        "primary_evidence": [str(x).strip() for x in (raw.get("primary_evidence") or []) if str(x).strip()][:6],
+        "hard_facts": text_list(raw, "hard_facts", 8),
+        "cheap_talk": text_list(raw, "cheap_talk", 8),
+        "primary_evidence": text_list(raw, "primary_evidence", 6),
         "extracted_actors": actors_out[:8],
     }
 
 
-def _heuristic_despin(
-    title: str,
-    raw_text: str,
-    known_actors: Optional[List[str]] = None,
-) -> Dict[str, Any]:
-    """Unicode-aware deterministic fallback de-spin extractor when local Ollama / API is offline."""
+def analyze_article_with_rules(title: str, raw_text: str) -> Dict[str, Any]:
+    """
+    Regex-only reading aid, run only when the user asks for it.
+    It names no stakeholders, and its results never feed clusters, source scores or forecasts.
+    """
     clean_text = re.sub(r"\s+", " ", raw_text).strip()
     detected_lang = detect_language_heuristic(f"{title} {clean_text}")
 
@@ -287,29 +287,8 @@ def _heuristic_despin(
             "with minimal sensational framing."
         )
 
-    extracted_actors = []
-    text_lower = clean_text.lower()
-    positive_push = len(re.findall(r"\b(strict|enforce|audit|mandatory|ban|fine|sanction|hike|tighten)\b", text_lower))
-    negative_push = len(re.findall(r"\b(exempt|delay|sandbox|carve-out|rollback|pause|deregulate|cut|ease)\b", text_lower))
-    net_dir = positive_push - negative_push
-
-    for actor in known_actors or []:
-        parts = [p for p in re.findall(r"[^\W\d_]{3,}", actor.lower(), flags=re.UNICODE) if p not in {"the", "and", "for"}]
-        if actor.lower() in text_lower or (parts and sum(1 for p in parts if p in text_lower) >= min(2, len(parts))):
-            pos_delta = round(_clamp(net_dir * 2.0, -10.0, 10.0), 1)
-            sal_delta = 0.05 if signal_type == "costly_action" else 0.02
-            cred_delta = 0.04 if signal_type == "costly_action" else -0.02
-            extracted_actors.append(
-                {
-                    "actor": actor,
-                    "stance_summary": f"Mentioned in body ({signal_type.replace('_', ' ')} signal).",
-                    "position_delta": pos_delta,
-                    "salience_delta": sal_delta,
-                    "credibility_delta": cred_delta,
-                }
-            )
-
     return {
+        "provider_used": RULE_BASED,
         "detected_language": detected_lang,
         "core_message": core_message,
         "headline_divergence_score": divergence,
@@ -318,7 +297,7 @@ def _heuristic_despin(
         "hard_facts": hard_facts,
         "cheap_talk": cheap_talk,
         "primary_evidence": primary_evidence,
-        "extracted_actors": extracted_actors,
+        "extracted_actors": [],
     }
 
 
@@ -328,20 +307,21 @@ def analyze_article_despin(
     source_name: str = "",
     known_actors: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
-    truncated_body = raw_text[:10000]
-    detected_hint = detect_language_heuristic(f"{title} {truncated_body}")
+    """De-spin an article with the selected LLM. Raises LLMError when that fails."""
+    detected_hint = detect_language_heuristic(f"{title} {raw_text}")
     actors_hint = ", ".join(known_actors) if known_actors else "None specified (extract concrete stakeholders mentioned)"
 
     user_prompt = (
         f"SOURCE: {source_name}\n"
         f"ORIGINAL HEADLINE: {title}\n"
         f"KNOWN TRACKED ACTORS (match these names if relevant, and also include any major new actors in the text): {actors_hint}\n\n"
-        f"FULL TEXT:\n{truncated_body}\n"
+        f"FULL TEXT:\n{raw_text}\n"
     )
 
-    parsed, provider_used = generate_json(DESPIN_SYSTEM_PROMPT, user_prompt)
-    if parsed is not None:
-        return _normalize_analysis(parsed, provider_used, fallback_lang=detected_hint)
-
-    fallback = _heuristic_despin(title, raw_text, known_actors=known_actors)
-    return _normalize_analysis(fallback, provider_used, fallback_lang=detected_hint)
+    result, provider_used = generate_json(
+        DESPIN_SYSTEM_PROMPT,
+        user_prompt,
+        purpose="despin",
+        validate=lambda raw: _validate_llm_analysis(raw, detected_hint),
+    )
+    return {**result, "provider_used": provider_used}

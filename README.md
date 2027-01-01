@@ -26,12 +26,14 @@ chmod +x start.sh
 ```
 Open **http://localhost:5173** in your browser.
 
-### Optional: Local Ollama (Recommended for Full AI De-Spin)
+### LLM Setup: Local Ollama
 ```bash
 ollama serve
 ollama pull qwen2.5:7b
 ```
-*(Runs locally at zero API cost by default. You can also switch to any OpenAI-compatible Cloud API live in the top-right **Settings** drawer, or run completely offline via the built-in heuristic analyzer.)*
+*(Runs locally at zero API cost by default. You can also switch to any OpenAI-compatible Cloud API live in the top-right **Settings** drawer. To keep another model across restarts, copy `.env.example` to `backend/.env` and set `OLLAMA_MODEL`.)*
+
+Analyses and forecasts need a working LLM. If a call fails, SignalGame says so and makes no forecast; it never switches to another model or to rules. Every call is stored with its raw reply, model version and temperature (`/api/llm-calls`).
 
 ### Manual Start (Backend & Frontend Separately)
 ```bash
